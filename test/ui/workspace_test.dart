@@ -1,0 +1,1501 @@
+import 'dart:io';
+import 'dart:ui' show AppExitResponse, PointerDeviceKind;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:local_notes/core/models/note_block.dart';
+import 'package:local_notes/data/repositories/sqlite_notes_repository.dart';
+import 'package:local_notes/main.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+Finder fieldWithLabel(String label) => label == 'Page title'
+    ? find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            (widget.decoration?.labelText == label ||
+                widget.decoration?.hintText == label),
+      )
+    : find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == label,
+        ),
+        matching: find.byType(TextField),
+      );
+
+Finder pageHeading(String title) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is Semantics && widget.properties.header == true,
+  ),
+  matching: find.text(title),
+);
+
+void main() {
+  late SqliteNotesRepository repository;
+  late String databasePath;
+
+  setUp(() {
+    final directory = Directory.systemTemp.createTempSync('local-notes-ui-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    databasePath = directory.uri.resolve('notes.db').toFilePath();
+    repository = SqliteNotesRepository.open(databasePath);
+    addTearDown(() => repository.close());
+  });
+
+  testWidgets(
+    'wide workspace keeps creation in the sidebar and actions above the canvas',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+
+      final pageButton = find.widgetWithText(FilledButton, 'New page');
+      final row = find.widgetWithText(ListTile, 'Journal');
+      final actions = find.byTooltip('Page actions');
+      final block = fieldWithLabel('Paragraph');
+      expect(
+        tester.getTopLeft(pageButton).dx,
+        lessThan(tester.getTopLeft(block).dx),
+      );
+      expect(
+        tester.getTopLeft(pageButton).dy,
+        lessThan(tester.getTopLeft(row).dy),
+      );
+      expect(
+        tester.getBottomLeft(actions).dy,
+        lessThan(tester.getTopLeft(block).dy),
+      );
+    },
+  );
+
+  testWidgets('creating a page immediately opens an empty Untitled page', (
+    tester,
+  ) async {
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(FilledButton, 'New page').first);
+    await tester.pumpAndSettle();
+    final page = repository.listPages().single;
+    expect(page.title, 'Untitled');
+    expect(repository.readBlocks(page.id), isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.enterText(fieldWithLabel('Page title'), 'Field journal');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(repository.listPages().single.title, 'Field journal');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Field journal'), findsWidgets);
+    expect(
+      tester.widget<TextField>(fieldWithLabel('Paragraph')).focusNode!.hasFocus,
+      isTrue,
+    );
+    expect(find.byTooltip('Page actions'), findsOneWidget);
+    expect(find.text('Create a page to get started.'), findsNothing);
+    expect(find.byTooltip('Add block'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Save'), findsNothing);
+  });
+
+  testWidgets('Ctrl backslash and the navbar button both toggle the library', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Paragraph'));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Journal'), findsNothing);
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Journal'), findsOneWidget);
+  });
+
+  testWidgets(
+    'searchable emoji and icon grids set the page symbol and survive reopening',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Page actions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Page icon'), findsNothing);
+      expect(find.text('Rename'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Change page icon'));
+      await tester.pumpAndSettle();
+      expect(find.text('Emojis'), findsOneWidget);
+      expect(find.text('Icons'), findsOneWidget);
+      Finder symbolSearch() => find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == 'Search symbols',
+      );
+      await tester.enterText(symbolSearch(), 'rocket');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Rocket'));
+      await tester.pumpAndSettle();
+      final libraryPage = find.widgetWithText(ListTile, 'Journal');
+      expect(
+        find.descendant(of: libraryPage, matching: find.text('🚀')),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      repository.close();
+      repository = SqliteNotesRepository.open(databasePath);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: libraryPage, matching: find.text('🚀')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Change page icon'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Icons'));
+      await tester.pumpAndSettle();
+      await tester.enterText(symbolSearch(), 'star');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Star'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'Journal'),
+          matching: find.byIcon(Icons.star_outline),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'selecting and renaming a page updates the document and library',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(pageHeading('Journal'));
+      await tester.pumpAndSettle();
+      await tester.enterText(fieldWithLabel('Page title'), 'Field journal');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Field journal'), findsOneWidget);
+      expect(pageHeading('Field journal'), findsOneWidget);
+      expect(find.text('Journal'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'appearance from Page actions changes only that page and survives reopening',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final now = DateTime.utc(2026);
+      repository.createPage(id: 'journal', title: 'Journal', now: now);
+      repository.createPage(id: 'reading', title: 'Reading', now: now);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      final field = fieldWithLabel('Paragraph');
+      final originalWidth = tester.getSize(field).width;
+      final originalSize = Theme.of(tester.element(field))
+          .textTheme
+          .bodyLarge!
+          .fontSize!;
+      await tester.tap(find.byTooltip('Page actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Appearance and layout'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mono'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Small text'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full width'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(field).width, greaterThan(originalWidth));
+      final style = Theme.of(tester.element(field)).textTheme.bodyLarge!;
+      expect(style.fontFamily, 'monospace');
+      expect(style.fontSize, closeTo(originalSize * .90, .01));
+      await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(field).width, originalWidth);
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      repository.close();
+      repository = SqliteNotesRepository.open(databasePath);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(field).width, greaterThan(originalWidth));
+      expect(
+        Theme.of(tester.element(field)).textTheme.bodyLarge!.fontFamily,
+        'monospace',
+      );
+    },
+  );
+
+  testWidgets('creating a child expands its parent and allows collapsing it', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New child page'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Page title'), 'Observations');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Observations'), findsOneWidget);
+    await tester.tap(find.byTooltip('Collapse Journal'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Observations'), findsNothing);
+    expect(pageHeading('Observations'), findsOneWidget);
+  });
+
+  testWidgets(
+    'the page action creates an Untitled child and the breadcrumb opens its parent',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Page actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New child page'));
+      await tester.pumpAndSettle();
+      expect(
+        repository
+            .listPages()
+            .singleWhere((page) => page.parentId == 'journal')
+            .title,
+        'Untitled',
+      );
+      await tester.enterText(fieldWithLabel('Page title'), 'Observations');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Observations'), findsOneWidget);
+      expect(pageHeading('Observations'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Journal'));
+      await tester.pumpAndSettle();
+      expect(pageHeading('Journal'), findsOneWidget);
+    },
+  );
+
+  testWidgets('reopening the workspace restores the last page selection', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.createPage(id: 'reading', title: 'Reading', now: now);
+
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+
+    expect(pageHeading('Reading'), findsOneWidget);
+    expect(pageHeading('Journal'), findsNothing);
+  });
+
+  testWidgets('moving a page nests it under the chosen library page', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'projects', title: 'Projects', now: now);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to another page'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Projects').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Collapse Projects'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Journal'), findsNothing);
+    expect(pageHeading('Journal'), findsOneWidget);
+  });
+
+  testWidgets('moving a root page up changes the visible order', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'first', title: 'First', now: now);
+    repository.createPage(id: 'second', title: 'Second', now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    final first = find.widgetWithText(ListTile, 'First');
+    final second = find.widgetWithText(ListTile, 'Second');
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move up'));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(second).dy, lessThan(tester.getTopLeft(first).dy));
+  });
+
+  testWidgets('a narrow window can select a page at 200% text scale', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 600);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    expect(find.widgetWithText(ListTile, 'Journal'), findsNothing);
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Page actions'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Journal'), findsNothing);
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Appearance and layout'));
+    await tester.pumpAndSettle();
+    expect(find.text('Small text'), findsOneWidget);
+    expect(find.text('Full width'), findsOneWidget);
+    await tester.tap(find.byTooltip('Change page icon'));
+    await tester.pumpAndSettle();
+    expect(find.text('Emojis'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the keyboard can expand and collapse a page group', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.createPage(
+      id: 'child',
+      title: 'Observations',
+      now: now,
+      parentId: 'journal',
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    final child = find.widgetWithText(ListTile, 'Observations');
+
+    final parent = find.widgetWithText(ListTile, 'Journal');
+    final focus = tester.widget<ListTile>(parent).focusNode!;
+    for (var attempt = 0; attempt < 12 && !focus.hasPrimaryFocus; attempt++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(child, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(child, findsNothing);
+  });
+
+  testWidgets('a saved paragraph stays with its page and survives reopening', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'j', title: 'Journal', now: now);
+    repository.createPage(id: 'r', title: 'Reading', now: now);
+    const paragraph = 'Notes from the field 🧪';
+
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), paragraph);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('Edited just now'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+    await tester.pumpAndSettle();
+    expect(find.text(paragraph), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(paragraph), findsOneWidget);
+  });
+
+  testWidgets('a pause in typing saves the note without pressing Save', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.now().subtract(const Duration(minutes: 5, seconds: 10)),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edited 5 minutes ago'), findsOneWidget);
+    await tester.enterText(fieldWithLabel('Paragraph'), 'Saved after typing');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Edited just now'), findsOneWidget);
+    expect(find.text('Saved locally'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved after typing'), findsOneWidget);
+  });
+
+  testWidgets('an active IME composition defers a split and autosave', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Paragraph'));
+    await tester.pump();
+    const composing = TextEditingValue(
+      text: '入力',
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 0, end: 2),
+    );
+    tester.testTextInput.updateEditingValue(composing);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(fieldWithLabel('Paragraph'), findsOneWidget);
+    expect(repository.readBlocks('journal'), isEmpty);
+
+    tester.testTextInput.updateEditingValue(
+      composing.copyWith(composing: TextRange.empty),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(repository.readBlocks('journal').single.runs.single.text, '入力');
+  });
+
+  testWidgets('switching pages flushes a pending note immediately', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.createPage(id: 'reading', title: 'Reading', now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'Before switching');
+
+    await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+    await tester.pump();
+    expect(pageHeading('Reading'), findsOneWidget);
+    expect(find.text('Before switching'), findsNothing);
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Before switching'), findsOneWidget);
+  });
+
+  testWidgets('continuous typing checkpoints the draft within two seconds', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    for (var i = 1; i <= 8; i++) {
+      await tester.enterText(fieldWithLabel('Paragraph'), 'Checkpoint $i');
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(
+      repository.readBlocks('journal').single.runs.single.text,
+      'Checkpoint 8',
+    );
+  });
+
+  testWidgets(
+    'a database lock keeps the draft open until navigation can save',
+    (tester) async {
+      final now = DateTime.utc(2026);
+      repository.createPage(id: 'journal', title: 'Journal', now: now);
+      repository.createPage(id: 'reading', title: 'Reading', now: now);
+      final lock = sqlite3.open(databasePath);
+      addTearDown(lock.close);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+
+      lock.execute('BEGIN IMMEDIATE');
+      await tester.enterText(fieldWithLabel('Paragraph'), 'Keep this draft');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('Could not save. Your draft is still here.'),
+        findsOneWidget,
+      );
+      String? clipboardText;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardText =
+              (call.arguments as Map<Object?, Object?>)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.text('Copy draft text'));
+      await tester.pump();
+      expect(clipboardText, 'Keep this draft');
+
+      await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+      await tester.pump();
+      expect(find.text('Keep this draft'), findsOneWidget);
+      expect(pageHeading('Reading'), findsNothing);
+
+      lock.execute('ROLLBACK');
+      await tester.tap(find.widgetWithText(ListTile, 'Reading'));
+      await tester.pump();
+      expect(pageHeading('Reading'), findsOneWidget);
+      expect(
+        repository.readBlocks('journal').single.runs.single.text,
+        'Keep this draft',
+      );
+    },
+  );
+
+  testWidgets('a normal application exit preserves an unfinished slash query', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '/heading');
+    await tester.pump();
+    expect(find.text('Heading 1'), findsOneWidget);
+
+    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+    expect(
+      repository.readBlocks('journal').single.runs.single.text,
+      '/heading',
+    );
+  });
+
+  testWidgets('saving a stale editor preserves the newer text and the draft', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'Draft in this window');
+    await tester.pump();
+
+    final otherWindow = SqliteNotesRepository.open(databasePath);
+    try {
+      otherWindow.replaceBlocks('journal', [
+        NoteBlock(
+          id: 'newer',
+          pageId: 'journal',
+          position: 0,
+          type: BlockType.paragraph,
+          runs: const [InlineRun(text: 'Saved elsewhere')],
+        ),
+      ], now: now);
+    } finally {
+      otherWindow.close();
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Draft in this window'), findsOneWidget);
+    expect(
+      find.text('This page changed on disk. Your draft is still here.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Revert draft'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved elsewhere'), findsOneWidget);
+  });
+
+  testWidgets('a Markdown heading turns into a native block and autosaves', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '### Field notes');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(fieldWithLabel('Heading 3'), findsOneWidget);
+    expect(find.text('Field notes'), findsOneWidget);
+    final saved = repository.readBlocks('journal').single;
+    expect(saved.headingLevel, 3);
+    expect(saved.runs.single.text, 'Field notes');
+  });
+
+  testWidgets('heading placeholders follow focus and block color autosaves', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      for (var level = 1; level <= 4; level++)
+        NoteBlock(
+          id: 'heading-$level',
+          pageId: 'journal',
+          position: level - 1,
+          type: BlockType.heading,
+          headingLevel: level,
+          runs: const [],
+        ),
+    ], now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    for (var level = 1; level <= 4; level++) {
+      final field = fieldWithLabel('Heading $level');
+      expect(tester.widget<TextField>(field).decoration?.hintText, isNull);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(field).decoration?.hintText,
+        'Heading $level',
+      );
+      if (level > 1) {
+        expect(
+          tester
+              .widget<TextField>(fieldWithLabel('Heading ${level - 1}'))
+              .decoration
+              ?.hintText,
+          isNull,
+        );
+      }
+    }
+    await tester.tap(find.byTooltip('Block actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Color'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Red'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(repository.readBlocks('journal').last.color, BlockColor.red);
+  });
+
+  testWidgets('divider, to-do, and quote prefixes create native blocks', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '---');
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == 'Divider',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<TextField>(fieldWithLabel('Paragraph')).focusNode!.hasFocus,
+      isTrue,
+    );
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '[]',
+        selection: TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsOneWidget);
+    await tester.enterText(fieldWithLabel('To-do'), 'Pack a map');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.enterText(fieldWithLabel('Paragraph'), '| The trail is quiet');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(fieldWithLabel('Quote'), findsOneWidget);
+    expect(
+      repository.readBlocks('journal').last.runs.single.text,
+      'The trail is quiet',
+    );
+  });
+
+  testWidgets('a slash table can edit cells and add a column, then reopen', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '/table');
+    await tester.pump();
+    expect(find.text('Table'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Row 1, column 1'), 'Location');
+    await tester.tap(find.byTooltip('Add column'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Row 2, column 3'), 'North trail');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.text('North trail'), findsOneWidget);
+  });
+
+  testWidgets(
+    'the focused block handle reorders blocks and opens their actions',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      final handle = find.byTooltip('Block actions');
+      final paragraphs = fieldWithLabel('Paragraph');
+      expect(handle, findsNothing);
+      expect(tester.widget<TextField>(paragraphs).decoration?.hintText, isNull);
+      await tester.enterText(paragraphs, 'Trail');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.enterText(paragraphs.last, 'Camp');
+      await tester.tap(paragraphs.first);
+      await tester.pumpAndSettle();
+      expect(handle, findsOneWidget);
+      final start = tester.getCenter(handle);
+      final end = tester.getBottomLeft(paragraphs.last) + const Offset(10, -2);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await drag.moveTo(end);
+      await tester.pump();
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        repository.readBlocks('journal').map((block) => block.runs.single.text),
+        ['Camp', 'Trail'],
+      );
+
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      for (final action in [
+        'Turn into',
+        'Color',
+        'Copy link to block',
+        'Duplicate',
+        'Move to',
+        'Delete',
+      ]) {
+        expect(find.text(action), findsOneWidget);
+      }
+      await tester.tap(find.text('Duplicate'));
+      await tester.pumpAndSettle();
+      expect(find.text('Trail'), findsNWidgets(2));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        repository.readBlocks('journal').map((block) => block.runs.single.text),
+        ['Camp', 'Trail', 'Trail'],
+      );
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn into'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Heading 4'));
+      await tester.pumpAndSettle();
+      expect(fieldWithLabel('Heading 4'), findsOneWidget);
+
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(fieldWithLabel('Heading 4'), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(fieldWithLabel('Heading 4'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a copied block link still opens the block after a page move', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.createPage(id: 'reading', title: 'Reading', now: now);
+    String? clipboard;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map<Object?, Object?>)['text'] as String;
+      }
+      if (call.method == 'Clipboard.getData') return {'text': clipboard};
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    final paragraph = fieldWithLabel('Paragraph');
+    await tester.enterText(paragraph, 'Trail guide');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Block actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy link to block'));
+    await tester.pumpAndSettle();
+    expect(clipboard, startsWith('local-notes://block/'));
+
+    await tester.tap(paragraph);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Block actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text('Reading'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.readBlocks('journal'), isEmpty);
+
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open block link'));
+    await tester.pumpAndSettle();
+    expect(pageHeading('Reading'), findsOneWidget);
+    expect(find.text('Trail guide'), findsOneWidget);
+    expect(tester.widget<TextField>(paragraph).focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets(
+    'a Markdown document can be pasted, autosaved, and copied as Markdown',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      const markdown =
+          '## Field notes\n\n- [x] Pack a map\n  - Mark the trail\n\n---\n\n> Take care\n\n'
+          '| Place | Direction |\n| --- | --- |\n| River \\| trail | North |\n\n'
+          '```text\n# literal\n```';
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': markdown};
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map<Object?, Object?>)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Page actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paste Markdown'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      final saved = repository.readBlocks('journal');
+      expect(saved.map((block) => block.type), [
+        BlockType.heading,
+        BlockType.todo,
+        BlockType.divider,
+        BlockType.quote,
+        BlockType.table,
+        BlockType.paragraph,
+        BlockType.bullet,
+      ]);
+      expect(saved[1].checked, isTrue);
+      expect(saved[4].rows.last, ['River | trail', 'North']);
+      expect(saved[5].runs.single.text, '```text\n# literal\n```');
+      expect(saved.last.parentBlockId, saved[1].id);
+
+      await tester.tap(find.byTooltip('Page actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy as Markdown'));
+      await tester.pumpAndSettle();
+      expect(copied, markdown);
+    },
+  );
+
+  testWidgets('a heading and paragraph return in order after reopening', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'Trail report');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph').last, '/heading');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Heading 1'), 'Observations');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Trail report'), findsOneWidget);
+    expect(find.text('Observations'), findsOneWidget);
+    expect(
+      tester.getTopLeft(fieldWithLabel('Paragraph')).dy,
+      lessThan(tester.getTopLeft(fieldWithLabel('Heading 1')).dy),
+    );
+  });
+
+  testWidgets('a completed to-do is still checked after reopening', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '/todo');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('To-do'), 'Check campsite');
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check campsite'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
+  testWidgets('bullets and sequential numbering survive reopening', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(fieldWithLabel('Paragraph'), '/bullet');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Bullet item'), 'Pack a map');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Bullet item').last, '/numbered');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Numbered item'), 'Find the trail');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      fieldWithLabel('Numbered item').last,
+      'Follow the creek',
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pack a map'), findsOneWidget);
+    expect(find.text('Find the trail'), findsOneWidget);
+    expect(find.text('Follow the creek'), findsOneWidget);
+    expect(find.text('•'), findsOneWidget);
+    expect(find.text('1.'), findsOneWidget);
+    expect(find.text('2.'), findsOneWidget);
+  });
+
+  testWidgets('Enter splits a paragraph at the caret without breaking emoji', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Paragraph'));
+    await tester.pump();
+    const left = 'Notes 👩🏽‍🔬';
+    const right = ' from the field';
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: '$left$right',
+        selection: TextSelection.collapsed(offset: left.length),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(fieldWithLabel('Paragraph'), findsNWidgets(2));
+    expect(find.text(left), findsOneWidget);
+    expect(find.text(right), findsOneWidget);
+  });
+
+  testWidgets('Backspace joins paragraphs at the start of the second block', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      for (final (index, text) in ['Trail 🧪', ' journal'].indexed)
+        NoteBlock(
+          id: 'paragraph-$index',
+          pageId: 'journal',
+          position: index,
+          type: BlockType.paragraph,
+          runs: [InlineRun(text: text)],
+        ),
+    ], now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Paragraph').last);
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: ' journal',
+        selection: TextSelection.collapsed(offset: 0),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+
+    expect(fieldWithLabel('Paragraph'), findsOneWidget);
+    expect(find.text('Trail 🧪 journal'), findsOneWidget);
+  });
+
+  testWidgets('Enter on an empty bullet exits the list', (tester) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '/bullet');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Bullet item'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(fieldWithLabel('Paragraph'), findsOneWidget);
+    expect(fieldWithLabel('Bullet item'), findsNothing);
+  });
+
+  testWidgets('Left at the start moves into the preceding block', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'First');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'First revised',
+        selection: TextSelection.collapsed(offset: 13),
+      ),
+    );
+    await tester.pump();
+
+    final first = tester.widget<TextField>(fieldWithLabel('Paragraph').first);
+    final second = tester.widget<TextField>(fieldWithLabel('Paragraph').last);
+    expect(first.controller!.text, 'First revised');
+    expect(second.controller!.text, isEmpty);
+  });
+
+  testWidgets(
+    'quote conversion retains the caret and Up and Down cross blocks',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      final paragraph = fieldWithLabel('Paragraph');
+      final quote = fieldWithLabel('Quote');
+      await tester.enterText(paragraph, '|');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(quote).focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(paragraph).focusNode!.hasFocus, isTrue);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '| Read this',
+          selection: TextSelection.collapsed(offset: 11),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(quote).focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(paragraph).focusNode!.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets('the gray block highlight follows the mouse', (tester) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      for (var index = 0; index < 2; index++)
+        NoteBlock(
+          id: 'entry-$index',
+          pageId: 'journal',
+          position: index,
+          type: BlockType.paragraph,
+          runs: [InlineRun(text: 'Entry $index')],
+        ),
+    ], now: now);
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    final blocks = fieldWithLabel('Paragraph');
+    Finder highlight(Finder field) => find.ancestor(
+      of: field,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color ==
+                const Color(0xff302e2f),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(blocks.first));
+    await tester.pumpAndSettle();
+    expect(highlight(blocks.first), findsOneWidget);
+    expect(find.byTooltip('Block actions'), findsOneWidget);
+    expect(highlight(blocks.last), findsNothing);
+    await mouse.moveTo(tester.getCenter(blocks.last));
+    await tester.pumpAndSettle();
+    expect(highlight(blocks.first), findsNothing);
+    expect(highlight(blocks.last), findsOneWidget);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Block actions'), findsNothing);
+  });
+
+  testWidgets('Alt Up moves the current block ahead of its sibling', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'First');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph').last, 'Second');
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+
+    final first = tester.widget<TextField>(fieldWithLabel('Paragraph').first);
+    expect(first.controller!.text, 'Second');
+  });
+
+  testWidgets(
+    'Tab nests list items, cycles bullet markers, and Shift Tab outdents',
+    (tester) async {
+      final now = DateTime.utc(2026);
+      repository.createPage(id: 'journal', title: 'Journal', now: now);
+      repository.replaceBlocks('journal', [
+        for (var index = 0; index < 5; index++)
+          NoteBlock(
+            id: 'item-$index',
+            pageId: 'journal',
+            position: index,
+            type: BlockType.bullet,
+            runs: [InlineRun(text: 'Item $index')],
+          ),
+      ], now: now);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      final bullets = fieldWithLabel('Bullet item');
+      for (var index = 1; index < 4; index++) {
+        await tester.tap(bullets.at(index));
+        for (var depth = 0; depth < index; depth++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(find.text('•'), findsNWidgets(3));
+      expect(find.text('◦'), findsOneWidget);
+      expect(find.text('▪'), findsOneWidget);
+      expect(
+        tester.getTopLeft(bullets.at(3)).dx,
+        greaterThan(tester.getTopLeft(bullets.at(2)).dx),
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('▪'), findsNWidgets(2));
+
+      await tester.tap(bullets.last);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      repository.close();
+      repository = SqliteNotesRepository.open(databasePath);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<TextField>(bullets)
+            .map((field) => field.controller!.text),
+        ['Item 4', 'Item 0', 'Item 1', 'Item 2', 'Item 3'],
+      );
+      expect(
+        tester.getTopLeft(bullets.last).dx,
+        tester.getTopLeft(bullets.at(3)).dx,
+      );
+    },
+  );
+
+  testWidgets('Undo follows text edits and block splits in order', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'First');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph').last, 'Second');
+    await tester.pump();
+
+    Future<void> pressUndo({bool redo = false}) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (redo) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      if (redo) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await pressUndo();
+    expect(find.text('Second'), findsNothing);
+    expect(fieldWithLabel('Paragraph'), findsNWidgets(2));
+    await pressUndo();
+    expect(fieldWithLabel('Paragraph'), findsOneWidget);
+    expect(find.text('First'), findsOneWidget);
+    await pressUndo(redo: true);
+    await pressUndo(redo: true);
+    expect(fieldWithLabel('Paragraph'), findsNWidgets(2));
+    expect(find.text('Second'), findsOneWidget);
+  });
+
+  testWidgets('slash searches block types and Escape keeps a literal slash', (
+    tester,
+  ) async {
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), '/');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(repository.readBlocks('journal'), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('/'), findsOneWidget);
+
+    await tester.enterText(fieldWithLabel('Paragraph'), '');
+    await tester.enterText(fieldWithLabel('Paragraph'), '/heading');
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Heading 1'), findsOneWidget);
+    expect(find.text('Bullet item'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(fieldWithLabel('Heading 1'), findsOneWidget);
+    expect(find.text('/'), findsNothing);
+  });
+}

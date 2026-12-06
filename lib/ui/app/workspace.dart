@@ -1,0 +1,733 @@
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/note_id.dart';
+import '../../core/models/note_page.dart';
+import '../../core/repositories/notes_repository.dart';
+import '../editor/page_editor.dart';
+import '../navigation/page_icon_picker.dart';
+import '../navigation/page_icons.dart';
+import '../navigation/page_library.dart';
+import 'edited_timestamp.dart';
+import 'page_appearance_menu.dart';
+
+class Workspace extends StatefulWidget {
+  const Workspace({required this.repository, super.key});
+
+  final NotesRepository repository;
+
+  @override
+  State<Workspace> createState() => _WorkspaceState();
+}
+
+class _WorkspaceState extends State<Workspace> {
+  Map<String, NotePage> _pages = {};
+  String? _selectedId;
+  bool _libraryOpen = true;
+  bool _readFailed = false;
+  bool _editorDirty = false;
+  late final AppLifecycleListener _lifecycle;
+  final _expandedIds = <String>{};
+  final _scaffold = GlobalKey<ScaffoldState>();
+  final _pageIconMenu = MenuController();
+  var _editor = GlobalKey<PageEditorState>();
+  final _newTitle = TextEditingController();
+  final _titleFocus = FocusNode();
+  String? _titlePromptId;
+  Timer? _titleSave;
+
+  @override
+  void initState() {
+    super.initState();
+    _newTitle.addListener(_scheduleTitleSave);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: () async =>
+          _canLeaveEditor() ? AppExitResponse.exit : AppExitResponse.cancel,
+    );
+    _loadPages(restoreSelection: true);
+    final page = _pages[_selectedId];
+    if (page != null) {
+      _expandedIds.addAll(_ancestors(page).map((ancestor) => ancestor.id));
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _titleSave?.cancel();
+    _titleFocus.dispose();
+    _newTitle.dispose();
+    super.dispose();
+  }
+
+  void _loadPages({bool restoreSelection = false}) {
+    try {
+      final pages = {
+        for (final page in widget.repository.listPages()) page.id: page,
+      };
+      if (restoreSelection) _selectedId = widget.repository.selectedPageId;
+      _pages = pages;
+      _readFailed = false;
+    } catch (_) {
+      _readFailed = true;
+    }
+  }
+
+  void _recordEdit(String id, DateTime now) {
+    final page = _pages[id];
+    if (page != null) setState(() => _pages[id] = page.withUpdatedAt(now));
+  }
+
+  void _createPage({String? parentId}) {
+    if (!_canLeaveEditor()) return;
+    final id = newNoteId();
+    try {
+      widget.repository.createPage(
+        id: id,
+        title: 'Untitled',
+        now: DateTime.now(),
+        parentId: parentId,
+      );
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not create the page. Try again.')),
+      );
+      return;
+    }
+    setState(() {
+      if (parentId != null) _expandedIds.add(parentId);
+      _loadPages();
+    });
+    if (_selectPage(id)) {
+      if (_pages[id] case final page?) _startNaming(page);
+      if (_scaffold.currentState?.isDrawerOpen == true) {
+        _scaffold.currentState?.closeDrawer();
+      }
+    }
+  }
+
+  void _startNaming(NotePage page) {
+    _newTitle.value = TextEditingValue(
+      text: page.title,
+      selection: TextSelection(baseOffset: 0, extentOffset: page.title.length),
+    );
+    setState(() => _titlePromptId = page.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _titlePromptId == page.id) _titleFocus.requestFocus();
+    });
+  }
+
+  void _scheduleTitleSave() {
+    _titleSave?.cancel();
+    if (_titlePromptId == null || _hasTitleComposition) return;
+    _titleSave = Timer(const Duration(milliseconds: 400), _saveTitle);
+  }
+
+  bool get _hasTitleComposition {
+    final value = _newTitle.value;
+    return value.isComposingRangeValid && !value.composing.isCollapsed;
+  }
+
+  bool _saveTitle() {
+    final id = _titlePromptId;
+    if (id == null) return true;
+    if (_hasTitleComposition) return false;
+    final draft = _newTitle.text.trim();
+    final title = draft.isEmpty ? 'Untitled' : draft;
+    if (_pages[id]?.title == title) return true;
+    try {
+      widget.repository.renamePage(id, title, now: DateTime.now());
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not rename the page. Try again.')),
+      );
+      return false;
+    }
+    setState(_loadPages);
+    return true;
+  }
+
+  bool _finishNaming() {
+    if (_titlePromptId == null) return true;
+    _titleSave?.cancel();
+    if (!_saveTitle()) return false;
+    setState(() => _titlePromptId = null);
+    return true;
+  }
+
+  bool _canLeaveEditor() {
+    if (!_finishNaming()) return false;
+    if (!_editorDirty) return true;
+    if (_editor.currentState?.flush() == true) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Save or revert your draft before leaving this page.'),
+      ),
+    );
+    return false;
+  }
+
+  bool _selectPage(String id) {
+    if (id != _selectedId && !_canLeaveEditor()) return false;
+    try {
+      widget.repository.selectPage(id);
+      if (id != _selectedId) _pageIconMenu.close();
+      setState(() {
+        if (id != _selectedId) _editor = GlobalKey<PageEditorState>();
+        _selectedId = id;
+      });
+      return true;
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not select the page. Try again.')),
+      );
+      return false;
+    }
+  }
+
+  void _setAppearance(
+    String id,
+    PageAppearance Function(PageAppearance) change,
+  ) {
+    final page = _pages[id];
+    if (page == null) return;
+    try {
+      widget.repository.setPageAppearance(id, change(page.appearance));
+      setState(_loadPages);
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not change the page appearance.')),
+      );
+    }
+  }
+
+  bool _setPageIcon(NotePage page, String? icon) {
+    try {
+      widget.repository.setPageIcon(page.id, icon, now: DateTime.now());
+      setState(_loadPages);
+      return true;
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not change the page icon.')),
+      );
+      return false;
+    }
+  }
+
+  Widget _pageIconButton(NotePage page) {
+    return MenuAnchor(
+      key: ValueKey(page.id),
+      controller: _pageIconMenu,
+      menuChildren: [
+        PageIconPicker(
+          selected: page.icon,
+          onSelected: (value) {
+            if (_setPageIcon(page, value)) _pageIconMenu.close();
+          },
+        ),
+      ],
+      builder: (_, controller, _) => IconButton(
+        tooltip: 'Change page icon',
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: PageIconMark(
+          value: page.icon,
+          fallback: Icons.emoji_emotions_outlined,
+          size: 23,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openBlockLink() async {
+    String message;
+    try {
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+      if (!mounted) return;
+      final link = Uri.tryParse(text.trim());
+      if (link == null ||
+          link.scheme != 'local-notes' ||
+          link.host != 'block' ||
+          link.pathSegments.length != 1) {
+        message = 'Copy a local block link first.';
+      } else {
+        final id = link.pathSegments.single;
+        final pageId = widget.repository.findBlockPage(id);
+        if (_pages[pageId] case final page?) {
+          if (_selectPage(page.id)) {
+            setState(
+              () => _expandedIds.addAll(
+                _ancestors(page).map((ancestor) => ancestor.id),
+              ),
+            );
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _selectedId == page.id) {
+                _editor.currentState?.focusBlock(id);
+              }
+            });
+          }
+          return;
+        }
+        message = 'This block could not be found.';
+      }
+    } catch (_) {
+      message = 'Could not open the block link.';
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _chooseParent(NotePage page) async {
+    final children = _groupPages();
+    final excluded = {page.id, page.parentId};
+    final pending = [page.id];
+    while (pending.isNotEmpty) {
+      for (final child
+          in children[pending.removeLast()] ?? const <NotePage>[]) {
+        if (excluded.add(child.id)) pending.add(child.id);
+      }
+    }
+    final targets = _pages.values.where(
+      (candidate) => !excluded.contains(candidate.id),
+    );
+    final parent = await showDialog<({String? id})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Move page'),
+        children: [
+          if (page.parentId != null)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop((id: null)),
+              child: const Text('Top level'),
+            ),
+          for (final target in targets)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop((id: target.id)),
+              child: Text(
+                [
+                  ..._ancestors(target).map((ancestor) => ancestor.title),
+                  target.title,
+                ].join('  ›  '),
+              ),
+            ),
+          if (page.parentId == null && targets.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+              child: Text('There is no available parent page.'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || parent == null) return;
+    _movePage(page, parentId: parent.id);
+  }
+
+  void _movePage(
+    NotePage page, {
+    required String? parentId,
+    int? siblingIndex,
+  }) {
+    try {
+      widget.repository.movePage(
+        page.id,
+        parentId: parentId,
+        siblingIndex: siblingIndex,
+        now: DateTime.now(),
+      );
+      setState(() {
+        _loadPages();
+        final moved = _pages[page.id];
+        if (moved != null) {
+          _expandedIds.addAll(_ancestors(moved).map((ancestor) => ancestor.id));
+        }
+      });
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not move the page. Try again.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _pages[_selectedId];
+    final scheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 800;
+        final library = PageLibrary(
+          header: _libraryHeader(showCreate: !narrow),
+          childrenByParent: _groupPages(),
+          expandedIds: _expandedIds,
+          selectedId: _selectedId,
+          onToggle: (id) => setState(() {
+            if (!_expandedIds.add(id)) _expandedIds.remove(id);
+          }),
+          onSelect: (id) {
+            if (_selectPage(id) && narrow) {
+              _scaffold.currentState?.closeDrawer();
+            }
+          },
+        );
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(
+              LogicalKeyboardKey.backslash,
+              control: true,
+              includeRepeats: false,
+            ): () =>
+                _toggleLibrary(narrow),
+          },
+          child: Focus(
+            autofocus: true,
+            child: _workspaceScaffold(page, scheme, narrow, library),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _workspaceScaffold(
+    NotePage? page,
+    ColorScheme scheme,
+    bool narrow,
+    PageLibrary library,
+  ) {
+    return Scaffold(
+      key: _scaffold,
+      drawer: narrow ? Drawer(width: 280, child: library) : null,
+      body: Row(
+        children: [
+          if (!narrow && _libraryOpen) ...[
+            SizedBox(width: 232, child: library),
+            const VerticalDivider(width: 1),
+          ],
+          Expanded(
+            child: Column(
+              children: [
+                Material(
+                  color: scheme.surface,
+                  child: _documentBar(page, narrow: narrow),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: Material(
+                    color: scheme.surface,
+                    child: _buildDocument(page),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _toggleLibrary(bool narrow) {
+    if (narrow) {
+      final scaffold = _scaffold.currentState;
+      if (scaffold?.isDrawerOpen == true) {
+        scaffold?.closeDrawer();
+      } else {
+        scaffold?.openDrawer();
+      }
+    } else {
+      setState(() => _libraryOpen = !_libraryOpen);
+    }
+  }
+
+  Widget _libraryHeader({required bool showCreate}) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withValues(alpha: .15),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: Icon(
+                    Icons.auto_stories_outlined,
+                    size: 17,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              const Expanded(
+                child: Text(
+                  'local_notes',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          if (showCreate) ...[const SizedBox(height: 12), _newPageButton()],
+        ],
+      ),
+    );
+  }
+
+  Widget _newPageButton() {
+    final text = Theme.of(context).colorScheme.onSurface;
+    return FilledButton(
+      onPressed: _readFailed ? null : _createPage,
+      style: FilledButton.styleFrom(
+        backgroundColor: text.withValues(alpha: .08),
+        foregroundColor: text,
+      ),
+      child: const Text('New page'),
+    );
+  }
+
+  Widget _documentBar(NotePage? page, {required bool narrow}) {
+    final parent = _pages[page?.parentId];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Library',
+            icon: const Icon(Icons.view_sidebar_outlined, size: 20),
+            onPressed: () => _toggleLibrary(narrow),
+          ),
+          Expanded(
+            flex: narrow ? 1 : 3,
+            child: Row(
+              children: [
+                if (parent != null && !narrow) ...[
+                  Flexible(
+                    child: TextButton(
+                      onPressed: () => _selectPage(parent.id),
+                      child: Text(
+                        parent.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, size: 16),
+                ],
+                Flexible(
+                  child: Text(
+                    page?.title ?? 'Workspace',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (narrow || !_libraryOpen) _newPageButton(),
+          if (page != null) ...[
+            Flexible(
+              flex: 2,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: EditedTimestamp(editedAt: page.updatedAt),
+              ),
+            ),
+            _pageActions(page),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Map<String?, List<NotePage>> _groupPages() {
+    final childrenByParent = <String?, List<NotePage>>{};
+    for (final page in _pages.values) {
+      (childrenByParent[page.parentId] ??= []).add(page);
+    }
+    return childrenByParent;
+  }
+
+  Widget _buildDocument(NotePage? page) {
+    final appearance = page?.appearance ?? const PageAppearance();
+    final theme = Theme.of(context);
+    final pageText = theme.textTheme.apply(
+      fontFamily: pageFontFamily(appearance.font),
+      fontFamilyFallback: pageFontFallback(appearance.font),
+      fontSizeFactor: appearance.smallText ? .90 : 1,
+    );
+    return Theme(
+      data: theme.copyWith(textTheme: pageText),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: appearance.fullWidth ? double.infinity : 744,
+          ),
+          child: ListView(
+            key: ValueKey(page?.id),
+            padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+            children: [
+              if (_readFailed) ...[
+                const Text('Could not read the workspace.'),
+                TextButton(
+                  onPressed: () => setState(
+                    () => _loadPages(restoreSelection: _pages.isEmpty),
+                  ),
+                  child: const Text('Retry'),
+                ),
+              ],
+              if (page == null && !_readFailed)
+                Text(
+                  _pages.isEmpty
+                      ? 'Create a page to get started.'
+                      : 'Choose a page.',
+                )
+              else if (page != null) ...[
+                Row(
+                  children: [
+                    SizedBox(width: 40, child: _pageIconButton(page)),
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: _pageTitle(page, pageText.headlineLarge),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                PageEditor(
+                  key: _editor,
+                  pageId: page.id,
+                  repository: widget.repository,
+                  onDirtyChanged: (dirty) => _editorDirty = dirty,
+                  onEdited: _recordEdit,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pageTitle(NotePage page, TextStyle? baseStyle) {
+    final style = baseStyle?.copyWith(
+      fontWeight: FontWeight.w700,
+      letterSpacing: -1,
+    );
+    if (_titlePromptId != page.id) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Tooltip(
+          message: 'Rename page',
+          child: InkWell(
+            onTap: () => _startNaming(page),
+            child: Text(page.title, style: style),
+          ),
+        ),
+      );
+    }
+    return TextField(
+      controller: _newTitle,
+      focusNode: _titleFocus,
+      textInputAction: TextInputAction.done,
+      style: style,
+      decoration: const InputDecoration(
+        hintText: 'Page title',
+        border: InputBorder.none,
+        isCollapsed: true,
+      ),
+      onSubmitted: (_) {
+        if (_finishNaming()) _editor.currentState?.focusFirstBlock();
+      },
+      onTapOutside: (_) => _finishNaming(),
+    );
+  }
+
+  Widget _pageActions(NotePage page) {
+    final siblings = _pages.values
+        .where((sibling) => sibling.parentId == page.parentId)
+        .toList();
+    final index = siblings.indexOf(page);
+    return MenuAnchor(
+      style: const MenuStyle(alignment: AlignmentDirectional.bottomEnd),
+      menuChildren: [
+        PageAppearanceMenu(
+          appearance: page.appearance,
+          onChanged: (change) => _setAppearance(page.id, change),
+        ),
+      ],
+      builder: (context, appearanceMenu, _) => PopupMenuButton<VoidCallback>(
+        tooltip: 'Page actions',
+        onSelected: (action) => action(),
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: () => appearanceMenu.open(),
+            child: const Text('Appearance and layout'),
+          ),
+          PopupMenuItem(
+            value: () => _createPage(parentId: page.id),
+            child: const Text('New child page'),
+          ),
+          PopupMenuItem(
+            value: () => _chooseParent(page),
+            child: const Text('Move to another page'),
+          ),
+          PopupMenuItem(
+            value: () => _editor.currentState?.pasteMarkdown(),
+            child: const Text('Paste Markdown'),
+          ),
+          PopupMenuItem(
+            value: () => _editor.currentState?.copyMarkdown(),
+            child: const Text('Copy as Markdown'),
+          ),
+          PopupMenuItem(
+            value: _openBlockLink,
+            child: const Text('Open block link'),
+          ),
+          PopupMenuItem(
+            enabled: index > 0,
+            value: () => _movePage(
+              page,
+              parentId: page.parentId,
+              siblingIndex: index - 1,
+            ),
+            child: const Text('Move up'),
+          ),
+          PopupMenuItem(
+            enabled: index < siblings.length - 1,
+            value: () => _movePage(
+              page,
+              parentId: page.parentId,
+              siblingIndex: index + 1,
+            ),
+            child: const Text('Move down'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Iterable<NotePage> _ancestors(NotePage page) {
+    final ancestors = <NotePage>[];
+    final visited = {page.id};
+    var parentId = page.parentId;
+    while (parentId != null && visited.add(parentId)) {
+      final parent = _pages[parentId];
+      if (parent == null) break;
+      ancestors.add(parent);
+      parentId = parent.parentId;
+    }
+    return ancestors.reversed;
+  }
+}
