@@ -30,6 +30,13 @@ Finder pageHeading(String title) => find.descendant(
   matching: find.text(title),
 );
 
+Future<void> openBlockActionsFromKeyboard(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   late SqliteNotesRepository repository;
   late String databasePath;
@@ -59,6 +66,10 @@ void main() {
       final pageButton = find.widgetWithText(FilledButton, 'New page');
       final row = find.widgetWithText(ListTile, 'Journal');
       final actions = find.byTooltip('Page actions');
+      expect(
+        find.descendant(of: actions, matching: find.byIcon(Icons.more_horiz)),
+        findsOneWidget,
+      );
       final block = fieldWithLabel('Paragraph');
       expect(
         tester.getTopLeft(pageButton).dx,
@@ -319,7 +330,12 @@ void main() {
       expect(find.widgetWithText(ListTile, 'Observations'), findsOneWidget);
       expect(pageHeading('Observations'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Journal'));
+      final breadcrumb = find.widgetWithText(TextButton, 'Journal');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(breadcrumb));
+      await tester.pumpAndSettle();
+      await tester.tap(breadcrumb);
+      await mouse.removePointer();
       await tester.pumpAndSettle();
       expect(pageHeading('Journal'), findsOneWidget);
     },
@@ -732,6 +748,19 @@ void main() {
     await tester.pumpWidget(LocalNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
+    final h3 = tester
+        .widget<TextField>(fieldWithLabel('Heading 3'))
+        .style!
+        .fontSize!;
+    final h4Field = fieldWithLabel('Heading 4');
+    final h4 = tester.widget<TextField>(h4Field).style!.fontSize!;
+    expect(
+      h4,
+      greaterThan(
+        Theme.of(tester.element(h4Field)).textTheme.bodyLarge!.fontSize!,
+      ),
+    );
+    expect(h4, lessThan(h3));
     for (var level = 1; level <= 4; level++) {
       final field = fieldWithLabel('Heading $level');
       expect(tester.widget<TextField>(field).decoration?.hintText, isNull);
@@ -741,6 +770,12 @@ void main() {
         tester.widget<TextField>(field).decoration?.hintText,
         'Heading $level',
       );
+      final decoration = tester
+          .widget<InputDecorator>(
+            find.descendant(of: field, matching: find.byType(InputDecorator)),
+          )
+          .decoration;
+      expect(decoration.hintStyle?.color, const Color(0xff8f8987));
       if (level > 1) {
         expect(
           tester
@@ -751,8 +786,7 @@ void main() {
         );
       }
     }
-    await tester.tap(find.byTooltip('Block actions'));
-    await tester.pumpAndSettle();
+    await openBlockActionsFromKeyboard(tester);
     await tester.tap(find.text('Color'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Red'));
@@ -838,7 +872,7 @@ void main() {
   });
 
   testWidgets(
-    'the focused block handle reorders blocks and opens their actions',
+    'the hovered block handle reorders blocks and opens their actions',
     (tester) async {
       repository.createPage(
         id: 'journal',
@@ -848,7 +882,7 @@ void main() {
       await tester.pumpWidget(LocalNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
-      final handle = find.byTooltip('Block actions');
+      final handle = find.byTooltip('Block actions').hitTestable();
       final paragraphs = fieldWithLabel('Paragraph');
       expect(handle, findsNothing);
       expect(tester.widget<TextField>(paragraphs).decoration?.hintText, isNull);
@@ -858,23 +892,38 @@ void main() {
       await tester.enterText(paragraphs.last, 'Camp');
       await tester.tap(paragraphs.first);
       await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(paragraphs.first));
+      await tester.pumpAndSettle();
+      Future<void> hover(Finder field) async {
+        await mouse.moveTo(tester.getCenter(field));
+        await tester.pumpAndSettle();
+      }
+
       expect(handle, findsOneWidget);
       final start = tester.getCenter(handle);
       final end = tester.getBottomLeft(paragraphs.last) + const Offset(10, -2);
-      final drag = await tester.startGesture(start);
-      await drag.moveBy(const Offset(0, 20));
+      await mouse.moveTo(start);
+      await mouse.down(start);
+      await mouse.moveBy(const Offset(0, 20));
       await tester.pump();
-      await drag.moveTo(end);
+      await mouse.moveTo(end);
       await tester.pump();
-      await drag.up();
+      await mouse.up();
       await tester.pump(const Duration(milliseconds: 500));
       expect(
         repository.readBlocks('journal').map((block) => block.runs.single.text),
         ['Camp', 'Trail'],
       );
 
+      await hover(paragraphs.last);
+      final grip = tester.getTopLeft(handle);
       await tester.tap(handle);
       await tester.pumpAndSettle();
+      final duplicateAction = find.widgetWithText(MenuItemButton, 'Duplicate');
+      expect(tester.getTopRight(duplicateAction).dx, lessThan(grip.dx));
+      await hover(duplicateAction);
+      expect(handle, findsNothing);
       for (final action in [
         'Turn into',
         'Color',
@@ -893,6 +942,7 @@ void main() {
         repository.readBlocks('journal').map((block) => block.runs.single.text),
         ['Camp', 'Trail', 'Trail'],
       );
+      await hover(paragraphs.last);
       await tester.tap(handle);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Turn into'));
@@ -901,6 +951,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fieldWithLabel('Heading 4'), findsOneWidget);
 
+      await hover(fieldWithLabel('Heading 4'));
       await tester.tap(handle);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
@@ -911,6 +962,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(fieldWithLabel('Heading 4'), findsOneWidget);
+      await mouse.removePointer();
     },
   );
 
@@ -940,16 +992,14 @@ void main() {
     final paragraph = fieldWithLabel('Paragraph');
     await tester.enterText(paragraph, 'Trail guide');
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Block actions'));
-    await tester.pumpAndSettle();
+    await openBlockActionsFromKeyboard(tester);
     await tester.tap(find.text('Copy link to block'));
     await tester.pumpAndSettle();
     expect(clipboard, startsWith('local-notes://block/'));
 
     await tester.tap(paragraph);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Block actions'));
-    await tester.pumpAndSettle();
+    await openBlockActionsFromKeyboard(tester);
     await tester.tap(find.text('Move to'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -1325,6 +1375,9 @@ void main() {
                 const Color(0xff302e2f),
       ),
     );
+    await tester.tap(blocks.last);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Block actions'), findsNothing);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(blocks.first));
     await tester.pumpAndSettle();
@@ -1339,6 +1392,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Block actions'), findsNothing);
   });
+
+  testWidgets(
+    'editor controls fade on typing and after five seconds without pointer activity',
+    (tester) async {
+      repository.createPage(
+        id: 'journal',
+        title: 'Journal',
+        now: DateTime.now(),
+      );
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      final body = fieldWithLabel('Paragraph');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(body));
+      await tester.pumpAndSettle();
+      final pageActions = find.byTooltip('Page actions');
+      final blockActions = find.byTooltip('Block actions');
+      expect(pageActions.hitTestable(), findsOneWidget);
+      expect(blockActions.hitTestable(), findsOneWidget);
+      final originalTop = tester.getTopLeft(body).dy;
+
+      await tester.enterText(body, 'Keep writing');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      final toolbarFade = find
+          .descendant(
+            of: find.ancestor(
+              of: pageActions,
+              matching: find.byType(AnimatedOpacity),
+            ),
+            matching: find.byType(FadeTransition),
+          )
+          .first;
+      expect(
+        tester.widget<FadeTransition>(toolbarFade).opacity.value,
+        inExclusiveRange(0, 1),
+      );
+      await tester.pumpAndSettle();
+      expect(pageActions.hitTestable(), findsNothing);
+      expect(blockActions.hitTestable(), findsNothing);
+      expect(tester.getTopLeft(body).dy, originalTop);
+
+      await mouse.moveBy(const Offset(2, 0));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      expect(pageActions.hitTestable(), findsOneWidget);
+      expect(blockActions.hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(pageActions.hitTestable(), findsNothing);
+      expect(blockActions.hitTestable(), findsNothing);
+      await mouse.moveBy(const Offset(2, 0));
+      await tester.pumpAndSettle();
+      expect(pageActions.hitTestable(), findsOneWidget);
+      expect(blockActions.hitTestable(), findsOneWidget);
+      await tester.tap(blockActions.hitTestable());
+      await tester.pumpAndSettle();
+      final duplicate = find.widgetWithText(MenuItemButton, 'Duplicate');
+      expect(duplicate, findsOneWidget);
+      await mouse.moveTo(tester.getCenter(duplicate));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(duplicate, findsNothing);
+      await mouse.removePointer();
+    },
+  );
 
   testWidgets('Alt Up moves the current block ahead of its sibling', (
     tester,
@@ -1395,6 +1515,13 @@ void main() {
       expect(find.text('•'), findsNWidgets(3));
       expect(find.text('◦'), findsOneWidget);
       expect(find.text('▪'), findsOneWidget);
+      final bodySize = tester.widget<TextField>(bullets.first).style!.fontSize!;
+      for (final glyph in ['•', '◦', '▪']) {
+        expect(
+          tester.widget<Text>(find.text(glyph).first).style!.fontSize,
+          greaterThan(bodySize),
+        );
+      }
       expect(
         tester.getTopLeft(bullets.at(3)).dx,
         greaterThan(tester.getTopLeft(bullets.at(2)).dx),
@@ -1426,6 +1553,35 @@ void main() {
         tester.getTopLeft(bullets.last).dx,
         tester.getTopLeft(bullets.at(3)).dx,
       );
+    },
+  );
+
+  testWidgets(
+    'Shift Tab turns a top-level list item into a focused paragraph',
+    (tester) async {
+      final now = DateTime.utc(2026);
+      repository.createPage(id: 'journal', title: 'Journal', now: now);
+      repository.replaceBlocks('journal', [
+        NoteBlock(
+          id: 'item',
+          pageId: 'journal',
+          position: 0,
+          type: BlockType.bullet,
+          runs: const [InlineRun(text: 'Keep this text')],
+        ),
+      ], now: now);
+      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(fieldWithLabel('Bullet item'));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      final paragraph = tester.widget<TextField>(fieldWithLabel('Paragraph'));
+      expect(paragraph.controller!.text, 'Keep this text');
+      expect(paragraph.focusNode!.hasFocus, isTrue);
+      expect(repository.readBlocks('journal').single.type, BlockType.paragraph);
     },
   );
 

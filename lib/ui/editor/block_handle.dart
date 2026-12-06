@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/note_block.dart';
+import '../theme/fading_controls.dart';
 import 'block_types.dart';
 
 const blockColors = {
@@ -16,7 +17,9 @@ class BlockHandle extends StatelessWidget {
   const BlockHandle({
     required this.block,
     required this.controller,
+    required this.showGrip,
     required this.onMenuChanged,
+    required this.onDragChanged,
     required this.canTurnInto,
     required this.onTurnInto,
     required this.onColor,
@@ -29,7 +32,9 @@ class BlockHandle extends StatelessWidget {
 
   final NoteBlock block;
   final MenuController controller;
+  final bool showGrip;
   final ValueChanged<bool> onMenuChanged;
+  final ValueChanged<bool> onDragChanged;
   final bool Function(BlockChoice) canTurnInto;
   final ValueChanged<BlockChoice> onTurnInto;
   final ValueChanged<BlockColor> onColor;
@@ -38,10 +43,28 @@ class BlockHandle extends StatelessWidget {
   final VoidCallback onMove;
   final VoidCallback onDelete;
 
+  static const _menuWidth = 214.0;
+
+  static void open(MenuController menu, BuildContext context) {
+    final box = context.findRenderObject()! as RenderBox;
+    final left =
+        box.localToGlobal(Offset.zero).dx - MediaQuery.paddingOf(context).left;
+    const gap = 6.0;
+    menu.open(
+      position: left >= _menuWidth + gap
+          ? const Offset(-_menuWidth - gap, 0)
+          : Offset(0, box.size.height + gap),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MenuAnchor(
       controller: controller,
+      crossAxisUnconstrained: false,
+      style: const MenuStyle(
+        fixedSize: WidgetStatePropertyAll(Size(_menuWidth, double.infinity)),
+      ),
       onOpen: () => onMenuChanged(true),
       onClose: () => onMenuChanged(false),
       menuChildren: [
@@ -105,20 +128,28 @@ class BlockHandle extends StatelessWidget {
           child: const Text('Delete'),
         ),
       ],
-      builder: (context, menu, _) => Draggable<String>(
-        data: block.id,
-        dragAnchorStrategy: pointerDragAnchorStrategy,
-        maxSimultaneousDrags: 1,
-        feedback: Material(
-          elevation: 4,
-          borderRadius: BorderRadius.circular(6),
-          child: const Padding(padding: EdgeInsets.all(8), child: _FourDots()),
-        ),
-        child: IconButton(
-          tooltip: 'Block actions',
-          mouseCursor: SystemMouseCursors.grab,
-          icon: const _FourDots(),
-          onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      builder: (context, menu, _) => FadingControls(
+        visible: showGrip,
+        child: Draggable<String>(
+          data: block.id,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          maxSimultaneousDrags: 1,
+          onDragStarted: () => onDragChanged(true),
+          onDragEnd: (_) => onDragChanged(false),
+          feedback: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(6),
+            child: const Padding(
+              padding: EdgeInsets.all(8),
+              child: _FourDots(),
+            ),
+          ),
+          child: IconButton(
+            tooltip: 'Block actions',
+            mouseCursor: SystemMouseCursors.grab,
+            icon: const _FourDots(),
+            onPressed: () => menu.isOpen ? menu.close() : open(menu, context),
+          ),
         ),
       ),
     );

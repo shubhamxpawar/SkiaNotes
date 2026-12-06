@@ -1,6 +1,14 @@
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/gestures.dart'
+    show
+        GestureBinding,
+        PointerAddedEvent,
+        PointerDownEvent,
+        PointerEvent,
+        PointerHoverEvent,
+        PointerMoveEvent;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +19,7 @@ import '../editor/page_editor.dart';
 import '../navigation/page_icon_picker.dart';
 import '../navigation/page_icons.dart';
 import '../navigation/page_library.dart';
+import '../theme/fading_controls.dart';
 import 'edited_timestamp.dart';
 import 'page_appearance_menu.dart';
 
@@ -29,6 +38,8 @@ class _WorkspaceState extends State<Workspace> {
   bool _libraryOpen = true;
   bool _readFailed = false;
   bool _editorDirty = false;
+  bool _controlsVisible = true;
+  Timer? _controlsIdle;
   late final AppLifecycleListener _lifecycle;
   final _expandedIds = <String>{};
   final _scaffold = GlobalKey<ScaffoldState>();
@@ -48,19 +59,48 @@ class _WorkspaceState extends State<Workspace> {
           _canLeaveEditor() ? AppExitResponse.exit : AppExitResponse.cancel,
     );
     _loadPages(restoreSelection: true);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_notePointerActivity);
     final page = _pages[_selectedId];
     if (page != null) {
       _expandedIds.addAll(_ancestors(page).map((ancestor) => ancestor.id));
+      _showControls();
     }
   }
 
   @override
   void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      _notePointerActivity,
+    );
+    _controlsIdle?.cancel();
     _lifecycle.dispose();
     _titleSave?.cancel();
     _titleFocus.dispose();
     _newTitle.dispose();
     super.dispose();
+  }
+
+  void _notePointerActivity(PointerEvent event) {
+    if (event is PointerAddedEvent ||
+        event is PointerDownEvent ||
+        ((event is PointerHoverEvent || event is PointerMoveEvent) &&
+            event.delta != Offset.zero)) {
+      _showControls();
+    }
+  }
+
+  void _showControls() {
+    if (_selectedId == null) return;
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _controlsIdle?.cancel();
+    _controlsIdle = Timer(const Duration(seconds: 5), _hideControls);
+  }
+
+  void _hideControls() {
+    _controlsIdle?.cancel();
+    if (!_controlsVisible) return;
+    _editor.currentState?.closeBlockMenu();
+    setState(() => _controlsVisible = false);
   }
 
   void _loadPages({bool restoreSelection = false}) {
@@ -179,6 +219,7 @@ class _WorkspaceState extends State<Workspace> {
         if (id != _selectedId) _editor = GlobalKey<PageEditorState>();
         _selectedId = id;
       });
+      _showControls();
       return true;
     } catch (_) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -385,6 +426,15 @@ class _WorkspaceState extends State<Workspace> {
           },
           child: Focus(
             autofocus: true,
+            onKeyEvent: (_, event) {
+              if (!_controlsVisible &&
+                  event is KeyDownEvent &&
+                  (event.logicalKey == LogicalKeyboardKey.escape ||
+                      event.logicalKey == LogicalKeyboardKey.tab)) {
+                _showControls();
+              }
+              return KeyEventResult.ignored;
+            },
             child: _workspaceScaffold(page, scheme, narrow, library),
           ),
         );
@@ -408,20 +458,22 @@ class _WorkspaceState extends State<Workspace> {
             const VerticalDivider(width: 1),
           ],
           Expanded(
-            child: Column(
-              children: [
-                Material(
-                  color: scheme.surface,
-                  child: _documentBar(page, narrow: narrow),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: Material(
-                    color: scheme.surface,
-                    child: _buildDocument(page),
+            child: Material(
+              color: scheme.surface,
+              child: Column(
+                children: [
+                  FadingControls(
+                    visible: page == null || _controlsVisible,
+                    child: Column(
+                      children: [
+                        _documentBar(page, narrow: narrow),
+                        const Divider(height: 1),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Expanded(child: _buildDocument(page)),
+                ],
+              ),
             ),
           ),
         ],
@@ -611,6 +663,8 @@ class _WorkspaceState extends State<Workspace> {
                   repository: widget.repository,
                   onDirtyChanged: (dirty) => _editorDirty = dirty,
                   onEdited: _recordEdit,
+                  controlsVisible: _controlsVisible,
+                  onTyping: _hideControls,
                 ),
               ],
             ],
@@ -650,6 +704,7 @@ class _WorkspaceState extends State<Workspace> {
       onSubmitted: (_) {
         if (_finishNaming()) _editor.currentState?.focusFirstBlock();
       },
+      onChanged: (_) => _hideControls(),
       onTapOutside: (_) => _finishNaming(),
     );
   }
@@ -669,6 +724,7 @@ class _WorkspaceState extends State<Workspace> {
       ],
       builder: (context, appearanceMenu, _) => PopupMenuButton<VoidCallback>(
         tooltip: 'Page actions',
+        icon: const Icon(Icons.more_horiz),
         onSelected: (action) => action(),
         itemBuilder: (context) => [
           PopupMenuItem(

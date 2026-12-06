@@ -22,6 +22,8 @@ class PageEditor extends StatefulWidget {
     required this.repository,
     required this.onDirtyChanged,
     required this.onEdited,
+    required this.controlsVisible,
+    required this.onTyping,
     super.key,
   });
 
@@ -29,6 +31,8 @@ class PageEditor extends StatefulWidget {
   final NotesRepository repository;
   final ValueChanged<bool> onDirtyChanged;
   final void Function(String pageId, DateTime time) onEdited;
+  final bool controlsVisible;
+  final VoidCallback onTyping;
 
   @override
   State<PageEditor> createState() => PageEditorState();
@@ -50,6 +54,7 @@ class PageEditorState extends State<PageEditor> {
   String? _literalSlashBlockId;
   int _slashSelection = 0;
   String? _menuBlockId;
+  String? _draggingBlockId;
   String? _dropBlockId;
   String? _hoveredBlockId;
   bool _dropAfter = false;
@@ -279,6 +284,13 @@ class PageEditorState extends State<PageEditor> {
     FocusTraversalPolicy.defaultTraversalRequestFocusCallback(draft.focus);
   }
 
+  void closeBlockMenu() {
+    final open = _drafts
+        .where((draft) => draft.block.id == _menuBlockId)
+        .firstOrNull;
+    open?.menu.close();
+  }
+
   KeyEventResult _handleKey(KeyEvent event, _BlockDraft draft) {
     final key = event.logicalKey;
     final step = switch (key) {
@@ -300,7 +312,8 @@ class PageEditorState extends State<PageEditor> {
         if (mounted &&
             _menuBlockId == draft.block.id &&
             _drafts.contains(draft)) {
-          draft.menu.open();
+          final handle = draft.handleKey.currentContext;
+          if (handle != null) BlockHandle.open(draft.menu, handle);
         }
       });
       return KeyEventResult.handled;
@@ -527,7 +540,10 @@ class PageEditorState extends State<PageEditor> {
     final index = _drafts.indexOf(draft);
     if (outdent) {
       final parentId = draft.block.parentBlockId;
-      if (parentId == null) return false;
+      if (parentId == null) {
+        _convertBlock(draft, BlockType.paragraph);
+        return true;
+      }
       final parent = _drafts.indexWhere((item) => item.block.id == parentId);
       final grandparentId = _drafts[parent].block.parentBlockId;
       final end = _afterSubtree(index);
@@ -802,6 +818,7 @@ class PageEditorState extends State<PageEditor> {
   }
 
   void _onTextChanged(_BlockDraft draft) {
+    widget.onTyping();
     _refreshSlash(draft);
     final value = draft.input.value;
     if ((value.isComposingRangeValid && !value.composing.isCollapsed) ||
@@ -1129,6 +1146,7 @@ class PageEditorState extends State<PageEditor> {
     double width,
   ) {
     final type = draft.block.type;
+    final hovered = _hoveredBlockId == draft.block.id;
     final label = blockTypeLabel(type, draft.block.headingLevel);
     final textTheme = Theme.of(context).textTheme;
     final color = blockColors[draft.block.color]?.$2;
@@ -1137,6 +1155,12 @@ class PageEditorState extends State<PageEditor> {
           1 => textTheme.headlineMedium,
           2 => textTheme.headlineSmall,
           3 => textTheme.titleLarge,
+          4 => textTheme.titleMedium?.copyWith(
+            fontSize:
+                ((textTheme.bodyLarge?.fontSize ?? 16) +
+                    (textTheme.titleLarge?.fontSize ?? 22)) /
+                2,
+          ),
           final int _ => textTheme.titleMedium,
           null => null,
         }?.copyWith(fontWeight: FontWeight.w600, color: color) ??
@@ -1150,6 +1174,7 @@ class PageEditorState extends State<PageEditor> {
               rows: draft.block.rows,
               groupId: draft.input,
               color: color,
+              onTyping: widget.onTyping,
               onChanged: (rows) => _editTable(draft, rows),
             ),
           )
@@ -1202,7 +1227,13 @@ class PageEditorState extends State<PageEditor> {
         ),
       ),
       BlockType.bullet => ExcludeSemantics(
-        child: Text(const ['•', '◦', '▪'][depth % 3]),
+        child: Text(
+          const ['•', '◦', '▪'][depth % 3],
+          style: TextStyle(
+            fontSize: (textTheme.bodyLarge?.fontSize ?? 16) * 1.25,
+            height: 1,
+          ),
+        ),
       ),
       BlockType.numbered => Text('$number.'),
       BlockType.paragraph ||
@@ -1228,7 +1259,7 @@ class PageEditorState extends State<PageEditor> {
             },
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: _hoveredBlockId == draft.block.id ? hoverColor : null,
+                color: hovered ? hoverColor : null,
                 borderRadius: _dropBlockId == draft.block.id
                     ? null
                     : BorderRadius.circular(5),
@@ -1255,10 +1286,10 @@ class PageEditorState extends State<PageEditor> {
                     width: 40,
                     height: 40,
                     child:
-                        draft.focus.hasFocus ||
+                        hovered ||
                             _menuBlockId == draft.block.id ||
-                            _hoveredBlockId == draft.block.id
-                        ? _buildHandle(draft)
+                            _draggingBlockId == draft.block.id
+                        ? _buildHandle(draft, hovered: hovered)
                         : null,
                   ),
                   if (leading != null)
@@ -1303,11 +1334,21 @@ class PageEditorState extends State<PageEditor> {
     );
   }
 
-  Widget _buildHandle(_BlockDraft draft) => TextFieldTapRegion(
+  Widget _buildHandle(
+    _BlockDraft draft, {
+    required bool hovered,
+  }) => TextFieldTapRegion(
     groupId: draft.input,
     child: BlockHandle(
+      key: draft.handleKey,
       block: draft.block,
       controller: draft.menu,
+      showGrip: hovered && widget.controlsVisible,
+      onDragChanged: (dragging) {
+        if (mounted) {
+          setState(() => _draggingBlockId = dragging ? draft.block.id : null);
+        }
+      },
       onMenuChanged: (open) {
         if (open) {
           setState(() => _menuBlockId = draft.block.id);
@@ -1467,6 +1508,7 @@ class _BlockDraft {
   final TextEditingController input;
   final focus = FocusNode();
   final menu = MenuController();
+  final handleKey = GlobalKey();
 
   String get savedText => block.runs.map((run) => run.text).join();
 

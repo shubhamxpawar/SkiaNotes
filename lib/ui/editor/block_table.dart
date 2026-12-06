@@ -7,6 +7,7 @@ class BlockTable extends StatelessWidget {
     required this.rows,
     required this.groupId,
     required this.onChanged,
+    required this.onTyping,
     this.color,
     super.key,
   });
@@ -14,9 +15,11 @@ class BlockTable extends StatelessWidget {
   final List<List<String>> rows;
   final Object groupId;
   final ValueChanged<EditTable> onChanged;
+  final VoidCallback onTyping;
   final Color? color;
 
   void _editCell(int row, int column, String value) {
+    onTyping();
     onChanged((current) {
       final next = [...current];
       next[row] = [...current[row]]..[column] = value;

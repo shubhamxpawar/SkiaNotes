@@ -20,6 +20,9 @@ final notesTheme = ThemeData(
   ),
   focusColor: focusColor.withValues(alpha: 0.24),
   hoverColor: hoverColor,
+  inputDecorationTheme: const InputDecorationThemeData(
+    hintStyle: TextStyle(color: Color(0xff8f8987)),
+  ),
   dividerTheme: const DividerThemeData(color: Color(0xff3b3839), thickness: 1),
   visualDensity: VisualDensity.standard,
   filledButtonTheme: FilledButtonThemeData(
