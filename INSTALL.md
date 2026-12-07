@@ -11,7 +11,9 @@ Get the package for your computer from the [0.1.0 prerelease on GitHub](https://
 2. Right-click the ZIP and select **Extract All**. Choose a permanent folder, such as `Documents\SkiaNotes`.
 3. Open the extracted folder and double-click `SkiaNotes.exe`. Keep the full folder together so the app can find its DLLs and data files. You can create a shortcut to the executable.
 
-This build is unsigned, so Microsoft Defender SmartScreen may prompt before launch. Verify the download and follow your system's policy. If Windows reports a missing `VCRUNTIME140.dll` or `MSVCP140.dll`, install the [Microsoft Visual C++ Redistributable for x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) and try again.
+This build is unsigned. If SmartScreen shows **Windows protected your PC**, verify the ZIP's hash. If you trust the verified download, use **More info → Run anyway** when Windows offers that choice. Smart App Control or a managed device policy may block unsigned apps. [Microsoft's SmartScreen guide](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+
+If Windows reports a missing `VCRUNTIME140.dll` or `MSVCP140.dll`, install the [Microsoft Visual C++ Redistributable for x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) and try again.
 
 ## Linux
 
