@@ -16,12 +16,6 @@
 <a href="https://example.com">Website</a> ·
 -->
 
-<!-- Release badge template. Add once packaged builds are published.
-<a href="https://github.com/shubhamxpawar/SkiaNotes/releases/latest">
-  <img src="https://img.shields.io/github/v/release/shubhamxpawar/SkiaNotes?style=flat-square" alt="Latest SkiaNotes release">
-</a>
--->
-
 <!-- Banner template. Upload the image, then remove the surrounding comment.
 <p align="center">
   <img src="assets/readme/banner.png" alt="SkiaNotes workspace with a nested page library and dark block editor" width="100%">
@@ -37,7 +31,7 @@ SkiaNotes is a desktop notebook for people who want to structure their notes as 
 | First launch | Open a local workspace without an account |
 | While you write | Changes autosave to a local SQLite database |
 | Move text between apps | Paste or copy a page as Markdown |
-| Desktop targets | Linux verified. Windows and macOS runners included |
+| Desktop targets | Linux x86-64, Windows x64, and macOS for Apple silicon and Intel |
 | App runtime | Flutter desktop and SQLite |
 
 ## Table of contents
@@ -102,28 +96,16 @@ Screenshot slots are reserved for captures of the desktop editor, slash picker, 
 
 ## Installation
 
-SkiaNotes is in development. [Build from source](#building-from-source) to try it. Get any future packaged downloads from [GitHub Releases](https://github.com/shubhamxpawar/SkiaNotes/releases).
+> [!WARNING]
+> **SkiaNotes 0.1.0 is an unstable prerelease.** Try it with test notes and back up any existing workspace before upgrading.
 
-<details open>
-<summary><b>Linux</b></summary>
+Download from the [GitHub prerelease](https://github.com/shubhamxpawar/SkiaNotes/releases/tag/pre-release). The [install and usage guide](INSTALL.md) covers setup, verifying downloads, writing your first note, and backing up your workspace.
 
-Linux is the current development and verification target. Launch with `flutter run -d linux`, or keep the compiled executable together with its library and data folders when using the build bundle. The app has been exercised on CachyOS with Niri.
-
-</details>
-
-<details>
-<summary><b>Windows</b></summary>
-
-The repository includes a Windows desktop runner and application icon. Build and run it on a Windows host with the Flutter desktop toolchain. A native Windows build and installer remain pending.
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-The repository includes a macOS desktop runner and app icon set. Build and run it on a Mac with Xcode and the Flutter toolchain. A native macOS build and signed distribution remain pending.
-
-</details>
+| Platform | Package |
+| --- | --- |
+| Windows x64 | Portable ZIP |
+| Linux x86-64 | AppImage |
+| macOS | DMG for Apple silicon or Intel |
 
 ## Usage
 
@@ -141,7 +123,7 @@ The repository includes a macOS desktop runner and app icon set. Build and run i
 
 ## Building from source
 
-The current toolchain uses Flutter 3.50.1 and Dart 3.14.0. Install Flutter and the desktop prerequisites for your host platform.
+The prerelease was built with Flutter 3.50.2 and Dart 3.14.2. Install Flutter and the desktop prerequisites for your host platform.
 
 ```sh
 git clone https://github.com/shubhamxpawar/SkiaNotes.git
@@ -214,12 +196,12 @@ flutter test integration_test -d linux
 
 - **Data and privacy.** The app keeps `notes.db` in the operating system's application-support directory. Page content stays on the device. The app has no sign-in, telemetry, or cloud sync. Existing workspaces and previously copied block links remain readable after the SkiaNotes rename.
 - **Markdown.** The editor converts supported structures into native blocks and retains editable source for constructs such as fenced code. Markdown clipboard exchange is useful for portability. It does not carry all SQLite metadata, including page appearance and stable IDs.
-- **In development.** Workspace search, page links and backlinks, backup and restore, trash, and a graph are planned. Expandable toggle blocks and packaged downloads are also pending.
+- **In development.** Workspace search, page links and backlinks, in-app backup and restore, trash, expandable toggle blocks, and a graph are planned.
 - **Website assets.** Use [the SkiaNotes SVG](assets/branding/skianotes.svg) as the vector logo and [the PNG](assets/branding/skianotes.png) for a raster version. The app palette uses charcoal `#252424`, editor black `#1B1A1A`, and lavender `#C2B6EB`.
 
 ## License
 
-A project license has yet to be selected. Third-party components retain their respective licenses.
+A project license has yet to be selected. Third-party components retain their respective licenses. See [third-party notices](packaging/THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 

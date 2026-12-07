@@ -103,15 +103,14 @@ jobs:
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
-      - name: Package the macOS DMG
+      - name: Package and launch the macOS DMG
         if: runner.os == 'macOS'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           app=source/build/macos/Build/Products/Release/SkiaNotes.app
-          lipo -verify_arch "$ARCH" "$app/Contents/MacOS/SkiaNotes"
-          lipo -verify_arch "$ARCH" "$app/Contents/Frameworks/App.framework/App"
-          codesign --verify --deep "$app"
+          lipo "$app/Contents/MacOS/SkiaNotes" -verify_arch "$ARCH"
+          lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch "$ARCH"
           stage=$(mktemp -d)
           ditto "$app" "$stage/SkiaNotes.app"
           ln -s /Applications "$stage/Applications"
@@ -120,6 +119,30 @@ jobs:
           dmg="dist/SkiaNotes-$SKIANOTES_VERSION-macos-$ARCH.dmg"
           hdiutil create -volname SkiaNotes -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
           hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          app="$mount/SkiaNotes.app"
+          app_pid=
+          cleanup() {
+            if [[ -n "$app_pid" ]]; then
+              kill "$app_pid" 2>/dev/null || true
+              wait "$app_pid" 2>/dev/null || true
+            fi
+            hdiutil detach "$mount"
+          }
+          trap cleanup EXIT
+          codesign --verify --deep "$app"
+          "$app/Contents/MacOS/SkiaNotes" &
+          app_pid=$!
+          database="$HOME/Library/Containers/dev.localnotes.localNotes/Data/Library/Application Support/dev.localnotes.localNotes/notes.db"
+          for attempt in {1..30}; do
+            kill -0 "$app_pid"
+            if [[ -s "$database" ]]; then
+              break
+            fi
+            sleep 1
+          done
+          test -s "$database"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.target }}
