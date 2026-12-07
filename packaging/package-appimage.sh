@@ -13,6 +13,7 @@ cp -a "$bundle/." "$appdir/usr/bin/"
 test -x "$appdir/usr/bin/skianotes"
 cp "$bundle/data/flutter_assets/assets/branding/skianotes.png" "$appdir/$id.png"
 cp "$(dirname "$0")/THIRD_PARTY_NOTICES.md" "$appdir/"
+cp "$(dirname "$0")/AppImage-RUNTIME-LICENSE.txt" "$appdir/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 appdir=$(dirname "$(readlink -f "$0")")
@@ -36,4 +37,10 @@ curl --fail --location --retry 3 --output "$tool" \
   https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
 printf '%s  %s\n' ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$tool" | sha256sum --check
 chmod +x "$tool"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" --no-appstream "$appdir" "$output"
+
+# The upstream continuous release URL moves. Refresh the digest and license together.
+runtime="$temp/runtime-x86_64"
+curl --fail --location --retry 3 --output "$runtime" \
+  https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+printf '%s  %s\n' 617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 "$runtime" | sha256sum --check
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" --no-appstream --runtime-file "$runtime" "$appdir" "$output"
