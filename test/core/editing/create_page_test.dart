@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:local_notes/core/editing/create_page.dart';
-import 'package:local_notes/core/models/note_page.dart';
+import 'package:skianotes/core/editing/create_page.dart';
+import 'package:skianotes/core/models/note_page.dart';
 
 void main() {
   final now = DateTime.utc(2026, 12, 5);

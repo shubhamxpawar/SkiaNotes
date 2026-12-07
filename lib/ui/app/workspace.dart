@@ -290,7 +290,7 @@ class _WorkspaceState extends State<Workspace> {
       if (!mounted) return;
       final link = Uri.tryParse(text.trim());
       if (link == null ||
-          link.scheme != 'local-notes' ||
+          !const {blockLinkScheme, 'local-notes'}.contains(link.scheme) ||
           link.host != 'block' ||
           link.pathSegments.length != 1) {
         message = 'Copy a local block link first.';
@@ -495,7 +495,6 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Widget _libraryHeader({required bool showCreate}) {
-    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
       child: Column(
@@ -503,24 +502,16 @@ class _WorkspaceState extends State<Workspace> {
         children: [
           Row(
             children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withValues(alpha: .15),
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(7),
-                  child: Icon(
-                    Icons.auto_stories_outlined,
-                    size: 17,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
+              Image.asset(
+                'assets/branding/skianotes.png',
+                width: 31,
+                height: 31,
+                excludeFromSemantics: true,
               ),
               const SizedBox(width: 9),
               const Expanded(
                 child: Text(
-                  'local_notes',
+                  'SkiaNotes',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),

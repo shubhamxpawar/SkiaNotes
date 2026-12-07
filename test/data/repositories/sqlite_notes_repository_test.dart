@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:local_notes/core/models/note_block.dart';
-import 'package:local_notes/core/models/note_page.dart';
-import 'package:local_notes/data/repositories/sqlite_notes_repository.dart';
+import 'package:skianotes/core/models/note_block.dart';
+import 'package:skianotes/core/models/note_page.dart';
+import 'package:skianotes/data/repositories/sqlite_notes_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void removeAppearanceColumns(Database fixture) {
@@ -16,7 +16,7 @@ void main() {
   late String path;
 
   setUp(() async {
-    final folder = await Directory.systemTemp.createTemp('local-notes-test-');
+    final folder = await Directory.systemTemp.createTemp('skianotes-test-');
     addTearDown(() => folder.delete(recursive: true));
     path = folder.uri.resolve('notes.db').toFilePath();
   });

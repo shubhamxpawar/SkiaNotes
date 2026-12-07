@@ -739,7 +739,7 @@ class PageEditorState extends State<PageEditor> {
   Future<void> _copyBlockLink(_BlockDraft draft) async {
     if (!_persistBlock(draft)) return;
     await _copyText(
-      'local-notes://block/${Uri.encodeComponent(draft.block.id)}',
+      '$blockLinkScheme://block/${Uri.encodeComponent(draft.block.id)}',
       'Block link copied',
     );
   }

@@ -1,5 +1,5 @@
-name: local_notes
-description: A local-first desktop notes application.
+name: skianotes
+description: SkiaNotes is a local-first desktop block editor.
 publish_to: none
 version: 0.1.0+1
 
@@ -22,3 +22,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/skianotes.png

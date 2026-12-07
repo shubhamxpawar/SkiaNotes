@@ -1,5 +1,7 @@
 import 'dart:math';
 
+const blockLinkScheme = 'skianotes';
+
 final _random = Random.secure();
 
 String newNoteId() => List.generate(

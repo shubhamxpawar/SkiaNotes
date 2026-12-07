@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:local_notes/data/repositories/sqlite_notes_repository.dart';
-import 'package:local_notes/main.dart';
+import 'package:skianotes/data/repositories/sqlite_notes_repository.dart';
+import 'package:skianotes/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -14,14 +14,14 @@ void main() {
     'the Linux editor keeps typing through block conversions and reopens nested lists',
     (tester) async {
       final directory = Directory.systemTemp.createTempSync(
-        'local-notes-native-',
+        'skianotes-native-',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final path = directory.uri.resolve('notes.db').toFilePath();
       var repository = SqliteNotesRepository.open(path);
       addTearDown(() => repository.close());
 
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(FilledButton, 'New page'));
       await tester.pumpAndSettle();
       final title = find.byWidgetPredicate(
@@ -74,7 +74,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       repository.close();
       repository = SqliteNotesRepository.open(path);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.pumpAndSettle();
       expect(find.text(paragraph), findsOneWidget);
       expect(find.text('Child'), findsOneWidget);

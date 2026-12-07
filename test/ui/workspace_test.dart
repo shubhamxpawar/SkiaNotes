@@ -3,9 +3,9 @@ import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:local_notes/core/models/note_block.dart';
-import 'package:local_notes/data/repositories/sqlite_notes_repository.dart';
-import 'package:local_notes/main.dart';
+import 'package:skianotes/core/models/note_block.dart';
+import 'package:skianotes/data/repositories/sqlite_notes_repository.dart';
+import 'package:skianotes/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -42,7 +42,7 @@ void main() {
   late String databasePath;
 
   setUp(() {
-    final directory = Directory.systemTemp.createTempSync('local-notes-ui-');
+    final directory = Directory.systemTemp.createTempSync('skianotes-ui-');
     addTearDown(() => directory.deleteSync(recursive: true));
     databasePath = directory.uri.resolve('notes.db').toFilePath();
     repository = SqliteNotesRepository.open(databasePath);
@@ -59,7 +59,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
 
@@ -89,7 +89,7 @@ void main() {
   testWidgets('creating a page immediately opens an empty Untitled page', (
     tester,
   ) async {
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(FilledButton, 'New page').first);
     await tester.pumpAndSettle();
     final page = repository.listPages().single;
@@ -123,7 +123,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(fieldWithLabel('Paragraph'));
@@ -146,7 +146,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page actions'));
@@ -177,7 +177,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       repository.close();
       repository = SqliteNotesRepository.open(databasePath);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: libraryPage, matching: find.text('🚀')),
@@ -209,7 +209,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       await tester.tap(pageHeading('Journal'));
@@ -232,7 +232,7 @@ void main() {
       final now = DateTime.utc(2026);
       repository.createPage(id: 'journal', title: 'Journal', now: now);
       repository.createPage(id: 'reading', title: 'Reading', now: now);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       final field = fieldWithLabel('Paragraph');
@@ -266,7 +266,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       repository.close();
       repository = SqliteNotesRepository.open(databasePath);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.pumpAndSettle();
       expect(tester.getSize(field).width, greaterThan(originalWidth));
       expect(
@@ -284,7 +284,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Page actions'));
@@ -310,7 +310,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page actions'));
@@ -348,13 +348,13 @@ void main() {
     repository.createPage(id: 'journal', title: 'Journal', now: now);
     repository.createPage(id: 'reading', title: 'Reading', now: now);
 
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Reading'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(pageHeading('Reading'), findsOneWidget);
@@ -367,7 +367,7 @@ void main() {
     final now = DateTime.utc(2026);
     repository.createPage(id: 'projects', title: 'Projects', now: now);
     repository.createPage(id: 'journal', title: 'Journal', now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Page actions'));
@@ -389,7 +389,7 @@ void main() {
     final now = DateTime.utc(2026);
     repository.createPage(id: 'first', title: 'First', now: now);
     repository.createPage(id: 'second', title: 'Second', now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     final first = find.widgetWithText(ListTile, 'First');
     final second = find.widgetWithText(ListTile, 'Second');
     await tester.tap(second);
@@ -417,7 +417,7 @@ void main() {
       now: DateTime.utc(2026),
     );
 
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     expect(find.widgetWithText(ListTile, 'Journal'), findsNothing);
     await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
@@ -449,7 +449,7 @@ void main() {
       now: now,
       parentId: 'journal',
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     final child = find.widgetWithText(ListTile, 'Observations');
 
     final parent = find.widgetWithText(ListTile, 'Journal');
@@ -476,7 +476,7 @@ void main() {
     repository.createPage(id: 'r', title: 'Reading', now: now);
     const paragraph = 'Notes from the field 🧪';
 
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), paragraph);
@@ -491,7 +491,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
 
@@ -506,7 +506,7 @@ void main() {
       title: 'Journal',
       now: DateTime.now().subtract(const Duration(minutes: 5, seconds: 10)),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     expect(find.text('Edited 5 minutes ago'), findsOneWidget);
@@ -518,7 +518,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
     expect(find.text('Saved after typing'), findsOneWidget);
   });
@@ -531,7 +531,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(fieldWithLabel('Paragraph'));
@@ -561,7 +561,7 @@ void main() {
     final now = DateTime.utc(2026);
     repository.createPage(id: 'journal', title: 'Journal', now: now);
     repository.createPage(id: 'reading', title: 'Reading', now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'Before switching');
@@ -583,7 +583,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     for (var i = 1; i <= 8; i++) {
@@ -604,7 +604,7 @@ void main() {
       repository.createPage(id: 'reading', title: 'Reading', now: now);
       final lock = sqlite3.open(databasePath);
       addTearDown(lock.close);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
 
@@ -656,7 +656,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '/heading');
@@ -675,7 +675,7 @@ void main() {
   ) async {
     final now = DateTime.utc(2026);
     repository.createPage(id: 'journal', title: 'Journal', now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'Draft in this window');
@@ -716,7 +716,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '### Field notes');
@@ -745,7 +745,7 @@ void main() {
           runs: const [],
         ),
     ], now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     final h3 = tester
@@ -803,7 +803,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '---');
@@ -848,7 +848,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '/table');
@@ -865,7 +865,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
     expect(find.text('Location'), findsOneWidget);
     expect(find.text('North trail'), findsOneWidget);
@@ -879,7 +879,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       final handle = find.byTooltip('Block actions').hitTestable();
@@ -986,7 +986,7 @@ void main() {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
 
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     final paragraph = fieldWithLabel('Paragraph');
@@ -995,7 +995,7 @@ void main() {
     await openBlockActionsFromKeyboard(tester);
     await tester.tap(find.text('Copy link to block'));
     await tester.pumpAndSettle();
-    expect(clipboard, startsWith('local-notes://block/'));
+    expect(clipboard, startsWith('skianotes://block/'));
 
     await tester.tap(paragraph);
     await tester.pumpAndSettle();
@@ -1018,6 +1018,16 @@ void main() {
     expect(pageHeading('Reading'), findsOneWidget);
     expect(find.text('Trail guide'), findsOneWidget);
     expect(tester.widget<TextField>(paragraph).focusNode!.hasFocus, isTrue);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    clipboard = clipboard!.replaceFirst('skianotes:', 'local-notes:');
+    await tester.tap(find.byTooltip('Page actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open block link'));
+    await tester.pumpAndSettle();
+    expect(pageHeading('Reading'), findsOneWidget);
+    expect(find.text('Trail guide'), findsOneWidget);
   });
 
   testWidgets(
@@ -1045,7 +1055,7 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Page actions'));
@@ -1084,7 +1094,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'Trail report');
@@ -1103,7 +1113,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(find.text('Trail report'), findsOneWidget);
@@ -1122,7 +1132,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '/todo');
@@ -1138,7 +1148,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(find.text('Check campsite'), findsOneWidget);
@@ -1153,7 +1163,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
 
@@ -1183,7 +1193,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.close();
     repository = SqliteNotesRepository.open(databasePath);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(find.text('Pack a map'), findsOneWidget);
@@ -1202,7 +1212,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(fieldWithLabel('Paragraph'));
@@ -1239,7 +1249,7 @@ void main() {
           runs: [InlineRun(text: text)],
         ),
     ], now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.tap(fieldWithLabel('Paragraph').last);
@@ -1264,7 +1274,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '/bullet');
@@ -1288,7 +1298,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'First');
@@ -1319,7 +1329,7 @@ void main() {
         title: 'Journal',
         now: DateTime.utc(2026),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       final paragraph = fieldWithLabel('Paragraph');
@@ -1361,7 +1371,7 @@ void main() {
           runs: [InlineRun(text: 'Entry $index')],
         ),
     ], now: now);
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     final blocks = fieldWithLabel('Paragraph');
@@ -1401,7 +1411,7 @@ void main() {
         title: 'Journal',
         now: DateTime.now(),
       );
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       final body = fieldWithLabel('Paragraph');
@@ -1468,7 +1478,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'First');
@@ -1501,7 +1511,7 @@ void main() {
             runs: [InlineRun(text: 'Item $index')],
           ),
       ], now: now);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       final bullets = fieldWithLabel('Bullet item');
@@ -1541,7 +1551,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       repository.close();
       repository = SqliteNotesRepository.open(databasePath);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -1570,7 +1580,7 @@ void main() {
           runs: const [InlineRun(text: 'Keep this text')],
         ),
       ], now: now);
-      await tester.pumpWidget(LocalNotesApp(repository: repository));
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.tap(find.widgetWithText(ListTile, 'Journal'));
       await tester.pumpAndSettle();
       await tester.tap(fieldWithLabel('Bullet item'));
@@ -1593,7 +1603,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), 'First');
@@ -1632,7 +1642,7 @@ void main() {
       title: 'Journal',
       now: DateTime.utc(2026),
     );
-    await tester.pumpWidget(LocalNotesApp(repository: repository));
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
     await tester.tap(find.widgetWithText(ListTile, 'Journal'));
     await tester.pumpAndSettle();
     await tester.enterText(fieldWithLabel('Paragraph'), '/');
