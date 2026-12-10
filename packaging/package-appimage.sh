@@ -3,6 +3,7 @@ set -euo pipefail
 
 bundle=${1:?Flutter Linux release bundle required}
 output=${2:?Absolute AppImage output path required}
+packaging_dir=$(dirname "$0")
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 
@@ -12,8 +13,8 @@ mkdir -p "$appdir/usr/bin"
 cp -a "$bundle/." "$appdir/usr/bin/"
 test -x "$appdir/usr/bin/skianotes"
 cp "$bundle/data/flutter_assets/assets/branding/skianotes.png" "$appdir/$id.png"
-cp "$(dirname "$0")/THIRD_PARTY_NOTICES.md" "$appdir/"
-cp "$(dirname "$0")/AppImage-RUNTIME-LICENSE.txt" "$appdir/"
+cp "$packaging_dir/../LICENSE" "$packaging_dir/THIRD_PARTY_NOTICES.md" \
+  "$packaging_dir/FLUTTER-LICENSE.txt" "$packaging_dir/AppImage-RUNTIME-LICENSE.txt" "$appdir/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 appdir=$(dirname "$(readlink -f "$0")")

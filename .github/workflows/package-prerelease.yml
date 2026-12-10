@@ -87,7 +87,7 @@ jobs:
           $bundle = 'source/build/windows/x64/runner/Release'
           $zip = "dist/SkiaNotes-$env:SKIANOTES_VERSION-windows-x64.zip"
           New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item packaging/THIRD_PARTY_NOTICES.md $bundle
+          Copy-Item -Path LICENSE, packaging/THIRD_PARTY_NOTICES.md, packaging/FLUTTER-LICENSE.txt -Destination $bundle
           Compress-Archive -Path "$bundle/*" -DestinationPath $zip
           $unpacked = Join-Path $env:RUNNER_TEMP 'SkiaNotes-smoke'
           Expand-Archive -Path $zip -DestinationPath $unpacked
@@ -114,7 +114,7 @@ jobs:
           stage=$(mktemp -d)
           ditto "$app" "$stage/SkiaNotes.app"
           ln -s /Applications "$stage/Applications"
-          cp packaging/THIRD_PARTY_NOTICES.md "$stage/"
+          cp LICENSE packaging/THIRD_PARTY_NOTICES.md packaging/FLUTTER-LICENSE.txt "$stage/"
           mkdir -p dist
           dmg="dist/SkiaNotes-$SKIANOTES_VERSION-macos-$ARCH.dmg"
           hdiutil create -volname SkiaNotes -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"

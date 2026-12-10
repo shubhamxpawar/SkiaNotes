@@ -201,7 +201,7 @@ flutter test integration_test -d linux
 
 ## License
 
-A project license has yet to be selected. Third-party components retain their respective licenses. See [third-party notices](packaging/THIRD_PARTY_NOTICES.md).
+SkiaNotes is available under the [MIT License](LICENSE). Third-party components retain their respective licenses. See [third-party notices](packaging/THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 
