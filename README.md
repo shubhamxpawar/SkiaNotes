@@ -4,23 +4,23 @@
   <p><strong>Local-first notes for the desktop.</strong></p>
   <p>Organize nested pages, write in blocks, and keep your workspace on your own computer.</p>
   <p>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms: Windows, macOS, and Linux">
+    <a href="https://github.com/shubhamxpawar/SkiaNotes/releases/tag/pre-release"><img src="https://img.shields.io/badge/version-0.1.0-c2b6eb?style=flat-square" alt="Version 0.1.0 prerelease"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/shubhamxpawar/SkiaNotes?style=flat-square&amp;color=333" alt="License: MIT"></a>
+    <a href="https://x.com/shubhamxpawar"><img src="https://img.shields.io/badge/X-%40shubhamxpawar-333?style=flat-square&amp;logo=x&amp;logoColor=white" alt="Shubham Pawar on X (Twitter)"></a>
+  </p>
+  <p>
+    <a href="https://skianotes.vercel.app">Site</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#features">Features</a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#building-from-source">Build from source</a> ·
     <a href="https://github.com/shubhamxpawar/SkiaNotes/issues">Issues</a>
   </p>
+  <p>
+    <img src="site.png" alt="SkiaNotes website showing the desktop editor and download links" width="100%">
+  </p>
 </div>
-
-<!-- Website link template. Place inside the link row when the website is published.
-<a href="https://example.com">Website</a> ·
--->
-
-<!-- Banner template. Upload the image, then remove the surrounding comment.
-<p align="center">
-  <img src="assets/readme/banner.png" alt="SkiaNotes workspace with a nested page library and dark block editor" width="100%">
-</p>
--->
 
 ## Why SkiaNotes
 

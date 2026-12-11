@@ -1,5 +1,6 @@
 name: skianotes
 description: SkiaNotes is a local-first desktop block editor.
+homepage: https://skianotes.vercel.app
 publish_to: none
 version: 0.1.0+1
 
