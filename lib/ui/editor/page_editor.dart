@@ -375,11 +375,12 @@ class PageEditorState extends State<PageEditor> {
     final enter =
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter;
-    if (!enter && key != LogicalKeyboardKey.backspace && step == 0) {
+    final backspace = key == LogicalKeyboardKey.backspace;
+    if (!enter && !backspace && step == 0) {
       return KeyEventResult.ignored;
     }
     if (keyboard.isShiftPressed ||
-        keyboard.isControlPressed ||
+        (keyboard.isControlPressed && (!backspace || value.text.isNotEmpty)) ||
         keyboard.isMetaPressed ||
         keyboard.isAltPressed) {
       return KeyEventResult.ignored;
@@ -403,22 +404,22 @@ class PageEditorState extends State<PageEditor> {
       return KeyEventResult.handled;
     }
     if (!draft.editable) return KeyEventResult.ignored;
+    if (backspace &&
+        selection.isCollapsed &&
+        selection.start == 0 &&
+        _mergeWithPrevious(draft)) {
+      return KeyEventResult.handled;
+    }
     final emptyListItem = text.isEmpty && type.isListItem;
     if (emptyListItem && enter && _changeListIndent(draft, outdent: true)) {
       return KeyEventResult.handled;
     }
     if (emptyListItem ||
-        (key == LogicalKeyboardKey.backspace &&
-            text.isEmpty &&
-            type != BlockType.paragraph)) {
+        (backspace && text.isEmpty && type != BlockType.paragraph)) {
       _convertBlock(draft, BlockType.paragraph);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.backspace) {
-      return selection.isCollapsed && selection.start == 0
-          ? _mergeWithPrevious(draft)
-          : KeyEventResult.ignored;
-    }
+    if (backspace) return KeyEventResult.ignored;
     final boundary = CharacterBoundary(text);
     if (!selection.isValid ||
         selection.end > text.length ||
@@ -879,18 +880,19 @@ class PageEditorState extends State<PageEditor> {
     );
   }
 
-  KeyEventResult _mergeWithPrevious(_BlockDraft draft) {
+  bool _mergeWithPrevious(_BlockDraft draft) {
     final index = _drafts.indexOf(draft);
-    if (index <= 0) return KeyEventResult.ignored;
+    if (index <= 0) return false;
     final previous = _drafts[index - 1];
     if (!previous.editable ||
-        previous.block.parentBlockId != draft.block.parentBlockId ||
-        previous.block.type != draft.block.type ||
-        previous.checked != draft.checked ||
+        (draft.input.text.isNotEmpty &&
+            (previous.block.parentBlockId != draft.block.parentBlockId ||
+                previous.block.type != draft.block.type ||
+                previous.checked != draft.checked)) ||
         _drafts.any(
           (candidate) => candidate.block.parentBlockId == draft.block.id,
         )) {
-      return KeyEventResult.ignored;
+      return false;
     }
 
     final caret = previous.input.text.length;
@@ -904,7 +906,7 @@ class PageEditorState extends State<PageEditor> {
     }, focusAfter: previous.block.id);
     previous.focus.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) => draft.dispose());
-    return KeyEventResult.handled;
+    return true;
   }
 
   void _draftChanged(_BlockDraft draft) {

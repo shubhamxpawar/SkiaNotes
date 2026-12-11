@@ -1268,6 +1268,90 @@ void main() {
     expect(find.text('Trail 🧪 journal'), findsOneWidget);
   });
 
+  testWidgets('Backspace removes an empty paragraph after a bullet', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      NoteBlock(
+        id: 'bullet',
+        pageId: 'journal',
+        position: 0,
+        type: BlockType.bullet,
+        runs: const [InlineRun(text: 'Trail 🧪')],
+      ),
+      NoteBlock(
+        id: 'empty',
+        pageId: 'journal',
+        position: 1,
+        type: BlockType.paragraph,
+        runs: const [],
+      ),
+    ], now: now);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(fieldWithLabel('Paragraph'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+
+    expect(fieldWithLabel('Paragraph'), findsNothing);
+    final bullet = tester.widget<TextField>(fieldWithLabel('Bullet item'));
+    expect(bullet.focusNode!.hasFocus, isTrue);
+    expect(bullet.controller!.text, 'Trail 🧪');
+    expect(bullet.controller!.selection.extentOffset, 'Trail 🧪'.length);
+  });
+
+  testWidgets('Ctrl+Backspace deletes the word, then the empty block', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      NoteBlock(
+        id: 'todo',
+        pageId: 'journal',
+        position: 0,
+        type: BlockType.todo,
+        checked: true,
+        runs: const [InlineRun(text: 'Pack a map')],
+      ),
+      NoteBlock(
+        id: 'draft',
+        pageId: 'journal',
+        position: 1,
+        type: BlockType.paragraph,
+        runs: const [],
+      ),
+    ], now: now);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    final paragraph = fieldWithLabel('Paragraph');
+    await tester.enterText(paragraph, 'Draft');
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(paragraph).controller!.text, isEmpty);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(paragraph, findsNothing);
+    final todo = tester.widget<TextField>(fieldWithLabel('To-do'));
+    expect(todo.focusNode!.hasFocus, isTrue);
+    expect(todo.controller!.text, 'Pack a map');
+    expect(todo.controller!.selection.extentOffset, 'Pack a map'.length);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
   testWidgets('Enter on an empty bullet exits the list', (tester) async {
     repository.createPage(
       id: 'journal',
