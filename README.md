@@ -111,7 +111,7 @@ Download from the [GitHub prerelease](https://github.com/shubhamxpawar/SkiaNotes
 
 | To | Do this |
 | --- | --- |
-| Create and name a page | Click **New page** and type over **Untitled**. Enter takes you to the editor. |
+| Create and name a page | Click **New page**, type a title, then press **Enter** to start editing. |
 | Rename a page or change its icon | Click the title to rename it or the symbol beside the title to open the picker. |
 | Insert or format a block | Press **Enter** for a new block. Type `/` for block choices, `---` for a divider, `[]` for a to-do, or `\|` for a quote. |
 | Nest a list item | Press **Tab** to indent and **Shift+Tab** to outdent. **Shift+Tab** on a top-level item turns it into a paragraph. |

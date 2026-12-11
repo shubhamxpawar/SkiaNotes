@@ -29,6 +29,7 @@ final class NotePage {
     required this.updatedAt,
     this.deletedAt,
     this.icon,
+    this.favourite = false,
     this.appearance = const PageAppearance(),
   });
 
@@ -40,6 +41,7 @@ final class NotePage {
   final DateTime updatedAt;
   final DateTime? deletedAt;
   final String? icon;
+  final bool favourite;
   final PageAppearance appearance;
 
   NotePage withUpdatedAt(DateTime value) => NotePage(
@@ -51,6 +53,7 @@ final class NotePage {
     updatedAt: value,
     deletedAt: deletedAt,
     icon: icon,
+    favourite: favourite,
     appearance: appearance,
   );
 }

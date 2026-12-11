@@ -15,8 +15,8 @@ final class SqliteNotesRepository implements NotesRepository {
       _transaction(() {
         final version =
             _db.select('PRAGMA user_version').single['user_version'] as int;
-        if (version == 4) return;
-        if (version < 0 || version > 4) {
+        if (version == 5) return;
+        if (version < 0 || version > 5) {
           throw StateError(
             'Unsupported notes database schema version: $version',
           );
@@ -31,16 +31,21 @@ final class SqliteNotesRepository implements NotesRepository {
           ''');
         }
         if (version < 3) _db.execute('ALTER TABLE pages ADD COLUMN icon TEXT');
+        if (version < 4) {
+          _db.execute(
+            "ALTER TABLE pages ADD COLUMN font TEXT NOT NULL DEFAULT 'sansSerif'",
+          );
+          _db.execute(
+            'ALTER TABLE pages ADD COLUMN small_text INTEGER NOT NULL DEFAULT 0 CHECK (small_text IN (0, 1))',
+          );
+          _db.execute(
+            'ALTER TABLE pages ADD COLUMN full_width INTEGER NOT NULL DEFAULT 0 CHECK (full_width IN (0, 1))',
+          );
+        }
         _db.execute(
-          "ALTER TABLE pages ADD COLUMN font TEXT NOT NULL DEFAULT 'sansSerif'",
+          'ALTER TABLE pages ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1))',
         );
-        _db.execute(
-          'ALTER TABLE pages ADD COLUMN small_text INTEGER NOT NULL DEFAULT 0 CHECK (small_text IN (0, 1))',
-        );
-        _db.execute(
-          'ALTER TABLE pages ADD COLUMN full_width INTEGER NOT NULL DEFAULT 0 CHECK (full_width IN (0, 1))',
-        );
-        _db.execute('PRAGMA user_version = 4');
+        _db.execute('PRAGMA user_version = 5');
       });
     } catch (_) {
       _db.close();
@@ -209,6 +214,74 @@ final class SqliteNotesRepository implements NotesRepository {
   }
 
   @override
+  void setPageFavourite(String id, bool favourite) {
+    _db.execute(
+      'UPDATE pages SET favourite = ? WHERE id = ? AND deleted_at IS NULL',
+      [favourite ? 1 : 0, id],
+    );
+    if (_db.updatedRows == 0) {
+      throw ArgumentError.value(id, 'id', 'Must name an active page');
+    }
+  }
+
+  @override
+  void trashPage(String id, {required DateTime now}) {
+    _transaction(() {
+      var batch = now.toUtc();
+      // A restore uses this timestamp to distinguish an earlier deletion.
+      while (_db.select('SELECT 1 FROM pages WHERE deleted_at = ? LIMIT 1', [
+        batch.toIso8601String(),
+      ]).isNotEmpty) {
+        batch = batch.add(const Duration(microseconds: 1));
+      }
+      _db.execute(
+        '''
+        WITH RECURSIVE subtree(id) AS (
+          SELECT id FROM pages WHERE id = ? AND deleted_at IS NULL
+          UNION
+          SELECT page.id FROM pages AS page
+          JOIN subtree ON page.parent_id = subtree.id
+          WHERE page.deleted_at IS NULL
+        )
+        UPDATE pages SET deleted_at = ?
+        WHERE id IN (SELECT id FROM subtree)
+      ''',
+        [id, batch.toIso8601String()],
+      );
+      if (_db.updatedRows == 0) {
+        throw ArgumentError.value(id, 'id', 'Must name an active page');
+      }
+    });
+  }
+
+  @override
+  List<NotePage> listTrashedPages() => List.unmodifiable(
+    _db
+        .select('''
+      SELECT page.* FROM pages AS page
+      LEFT JOIN pages AS parent ON parent.id = page.parent_id
+      WHERE page.deleted_at IS NOT NULL AND parent.deleted_at IS NULL
+      ORDER BY page.deleted_at DESC, page.id
+    ''')
+        .map(_decodePage),
+  );
+
+  @override
+  void restorePage(String id) {
+    _transaction(() {
+      final page = listTrashedPages()
+          .where((page) => page.id == id)
+          .firstOrNull;
+      if (page == null) {
+        throw ArgumentError.value(id, 'id', 'Must name a restorable page');
+      }
+      _db.execute('UPDATE pages SET deleted_at = NULL WHERE deleted_at = ?', [
+        page.deletedAt!.toUtc().toIso8601String(),
+      ]);
+    });
+  }
+
+  @override
   void movePage(
     String id, {
     required String? parentId,
@@ -258,6 +331,7 @@ final class SqliteNotesRepository implements NotesRepository {
       updatedAt: DateTime.parse(row['updated_at'] as String),
       deletedAt: deletedAt == null ? null : DateTime.parse(deletedAt),
       icon: row['icon'] as String?,
+      favourite: row['favourite'] == 1,
       appearance: PageAppearance(
         font: PageFont.values.byName(row['font'] as String),
         smallText: row['small_text'] == 1,

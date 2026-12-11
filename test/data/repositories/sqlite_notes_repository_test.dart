@@ -6,8 +6,8 @@ import 'package:skianotes/core/models/note_page.dart';
 import 'package:skianotes/data/repositories/sqlite_notes_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-void removeAppearanceColumns(Database fixture) {
-  for (final column in ['font', 'small_text', 'full_width']) {
+void removePagePreferences(Database fixture) {
+  for (final column in ['font', 'small_text', 'full_width', 'favourite']) {
     fixture.execute('ALTER TABLE pages DROP COLUMN $column');
   }
 }
@@ -194,7 +194,7 @@ void main() {
     seed.createPage(id: 'p1', title: 'Journal', now: now);
     seed.close();
     final v1Fixture = sqlite3.open(path);
-    removeAppearanceColumns(v1Fixture);
+    removePagePreferences(v1Fixture);
     v1Fixture.execute('DROP TABLE workspace_state');
     v1Fixture.execute('ALTER TABLE pages DROP COLUMN icon');
     v1Fixture.execute('PRAGMA user_version = 1');
@@ -231,7 +231,7 @@ void main() {
     ], now: now);
     seed.close();
     final v2Fixture = sqlite3.open(path);
-    removeAppearanceColumns(v2Fixture);
+    removePagePreferences(v2Fixture);
     v2Fixture.execute('ALTER TABLE pages DROP COLUMN icon');
     v2Fixture.execute('PRAGMA user_version = 2');
     v2Fixture.close();
@@ -251,7 +251,7 @@ void main() {
     seed.setPageIcon('p1', 'Star', now: now);
     seed.close();
     final fixture = sqlite3.open(path);
-    removeAppearanceColumns(fixture);
+    removePagePreferences(fixture);
     fixture.execute('PRAGMA user_version = 3');
     fixture.close();
 
@@ -267,6 +267,52 @@ void main() {
       const PageAppearance(font: PageFont.serif),
     );
     expect(migrated.listPages().single.updatedAt, now);
+  });
+
+  test(
+    'opening a v4 workspace preserves page preferences and adds favourites',
+    () {
+      final now = DateTime.utc(2026, 12, 6);
+      final seed = SqliteNotesRepository.open(path);
+      seed.createPage(id: 'p1', title: 'Journal', now: now);
+      seed.setPageAppearance('p1', const PageAppearance(font: PageFont.mono));
+      seed.selectPage('p1');
+      seed.close();
+      final fixture = sqlite3.open(path);
+      fixture.execute('ALTER TABLE pages DROP COLUMN favourite');
+      fixture.execute('PRAGMA user_version = 4');
+      fixture.close();
+
+      final migrated = SqliteNotesRepository.open(path);
+      addTearDown(migrated.close);
+      final page = migrated.listPages().single;
+      expect(page.appearance.font, PageFont.mono);
+      expect(migrated.selectedPageId, 'p1');
+      expect(page.favourite, isFalse);
+      migrated.setPageFavourite('p1', true);
+      final favourite = migrated.listPages().single;
+      expect(favourite.favourite, isTrue);
+      expect(favourite.updatedAt, now);
+    },
+  );
+
+  test('restoring a parent keeps its previously trashed child in Trash', () {
+    final now = DateTime.utc(2026);
+    final repository = SqliteNotesRepository.open(path);
+    addTearDown(repository.close);
+    repository.createPage(id: 'parent', title: 'Parent', now: now);
+    for (final id in ['earlier', 'later']) {
+      repository.createPage(id: id, title: id, now: now, parentId: 'parent');
+    }
+    repository.trashPage('earlier', now: now);
+    repository.trashPage('parent', now: now);
+
+    expect(repository.listPages(), isEmpty);
+    expect(repository.listTrashedPages().single.id, 'parent');
+    repository.restorePage('parent');
+
+    expect(repository.listPages().map((page) => page.id), ['parent', 'later']);
+    expect(repository.listTrashedPages().single.id, 'earlier');
   });
 
   test('moving a subtree keeps its block IDs and rolls back an invalid destination', () {

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skianotes/core/models/note_block.dart';
@@ -9,19 +10,12 @@ import 'package:skianotes/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-Finder fieldWithLabel(String label) => label == 'Page title'
-    ? find.byWidgetPredicate(
-        (widget) =>
-            widget is TextField &&
-            (widget.decoration?.labelText == label ||
-                widget.decoration?.hintText == label),
-      )
-    : find.descendant(
-        of: find.byWidgetPredicate(
-          (widget) => widget is Semantics && widget.properties.label == label,
-        ),
-        matching: find.byType(TextField),
-      );
+Finder fieldWithLabel(String label) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is Semantics && widget.properties.label == label,
+  ),
+  matching: find.byType(TextField),
+);
 
 Finder pageHeading(String title) => find.descendant(
   of: find.byWidgetPredicate(
@@ -86,32 +80,39 @@ void main() {
     },
   );
 
-  testWidgets('creating a page immediately opens an empty Untitled page', (
-    tester,
-  ) async {
-    await tester.pumpWidget(SkiaNotesApp(repository: repository));
-    await tester.tap(find.widgetWithText(FilledButton, 'New page').first);
-    await tester.pumpAndSettle();
-    final page = repository.listPages().single;
-    expect(page.title, 'Untitled');
-    expect(repository.readBlocks(page.id), isEmpty);
-    expect(find.byType(AlertDialog), findsNothing);
-    await tester.enterText(fieldWithLabel('Page title'), 'Field journal');
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(repository.listPages().single.title, 'Field journal');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+  testWidgets(
+    'creating a page opens an empty title with a New page placeholder',
+    (tester) async {
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(FilledButton, 'New page').first);
+      await tester.pumpAndSettle();
+      final page = repository.listPages().single;
+      expect(page.title, 'New page');
+      expect(repository.readBlocks(page.id), isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      final titleField = tester.widget<TextField>(fieldWithLabel('Page title'));
+      expect(titleField.controller!.text, isEmpty);
+      expect(titleField.decoration!.hintText, 'New page');
+      await tester.enterText(fieldWithLabel('Page title'), 'Field journal');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(repository.listPages().single.title, 'Field journal');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
 
-    expect(find.text('Field journal'), findsWidgets);
-    expect(
-      tester.widget<TextField>(fieldWithLabel('Paragraph')).focusNode!.hasFocus,
-      isTrue,
-    );
-    expect(find.byTooltip('Page actions'), findsOneWidget);
-    expect(find.text('Create a page to get started.'), findsNothing);
-    expect(find.byTooltip('Add block'), findsNothing);
-    expect(find.widgetWithText(FilledButton, 'Save'), findsNothing);
-  });
+      expect(find.text('Field journal'), findsWidgets);
+      expect(
+        tester
+            .widget<TextField>(fieldWithLabel('Paragraph'))
+            .focusNode!
+            .hasFocus,
+        isTrue,
+      );
+      expect(find.byTooltip('Page actions'), findsOneWidget);
+      expect(find.text('Create a page to get started.'), findsNothing);
+      expect(find.byTooltip('Add block'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Save'), findsNothing);
+    },
+  );
 
   testWidgets('Ctrl backslash and the navbar button both toggle the library', (
     tester,
@@ -136,6 +137,51 @@ void main() {
     await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ListTile, 'Journal'), findsOneWidget);
+  });
+
+  testWidgets('the larger page title reveals its default icon on hover', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.replaceBlocks('journal', [
+      NoteBlock(
+        id: 'heading',
+        pageId: 'journal',
+        position: 0,
+        type: BlockType.heading,
+        headingLevel: 1,
+        runs: const [InlineRun(text: 'Heading')],
+      ),
+    ], now: now);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    final title = pageHeading('Journal');
+    final h1 = tester.widget<TextField>(fieldWithLabel('Heading 1'));
+    final button = find.byTooltip('Change page icon');
+    final icon = find.byIcon(Icons.emoji_emotions_outlined);
+    expect(
+      tester.widget<Text>(title).style!.fontSize!,
+      inExclusiveRange(h1.style!.fontSize!, h1.style!.fontSize! + 8),
+    );
+    expect(
+      tester.getTopLeft(title).dx - tester.getTopRight(button).dx,
+      greaterThanOrEqualTo(8),
+    );
+    expect(icon, findsNothing);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(title));
+    await tester.pumpAndSettle();
+    expect(icon, findsOneWidget);
+    await mouse.moveTo(tester.getCenter(button));
+    await tester.pumpAndSettle();
+    expect(icon, findsOneWidget);
+    await mouse.moveTo(tester.getRect(title).centerRight + const Offset(16, 0));
+    await tester.pumpAndSettle();
+    expect(icon, findsNothing);
   });
 
   testWidgets(
@@ -179,6 +225,13 @@ void main() {
       repository = SqliteNotesRepository.open(databasePath);
       await tester.pumpWidget(SkiaNotesApp(repository: repository));
       await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byTooltip('Change page icon'),
+          matching: find.text('🚀'),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(of: libraryPage, matching: find.text('🚀')),
         findsOneWidget,
@@ -303,7 +356,7 @@ void main() {
   });
 
   testWidgets(
-    'the page action creates an Untitled child and the breadcrumb opens its parent',
+    'the page action creates a New page child and the breadcrumb opens its parent',
     (tester) async {
       repository.createPage(
         id: 'journal',
@@ -322,7 +375,7 @@ void main() {
             .listPages()
             .singleWhere((page) => page.parentId == 'journal')
             .title,
-        'Untitled',
+        'New page',
       );
       await tester.enterText(fieldWithLabel('Page title'), 'Observations');
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -400,6 +453,218 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.getTopLeft(second).dy, lessThan(tester.getTopLeft(first).dy));
+  });
+
+  testWidgets('sidebar favourites collapse and survive reopening', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+    final rows = find.widgetWithText(ListTile, 'Journal');
+    final actions = find.byTooltip('Actions for Journal').hitTestable();
+    expect(actions, findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(rows));
+    await tester.pumpAndSettle();
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to favourites'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Remove from favourites'), findsOneWidget);
+    expect(rows, findsNWidgets(2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final favourites = find.text('Favourites');
+    expect(
+      tester.getTopLeft(favourites).dy,
+      lessThan(tester.getTopLeft(find.text('Pages')).dy),
+    );
+    await mouse.moveTo(const Offset(450, 500));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.expand_more), findsNothing);
+    await mouse.moveTo(tester.getCenter(favourites));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    await tester.tap(favourites);
+    await tester.pumpAndSettle();
+    expect(rows, findsOneWidget);
+    await tester.tap(favourites);
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(2));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(2));
+
+    await mouse.moveTo(tester.getCenter(rows.last));
+    await tester.pumpAndSettle();
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from favourites'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to favourites'), findsOneWidget);
+    expect(favourites, findsNothing);
+    expect(rows, findsOneWidget);
+  });
+
+  testWidgets(
+    'right-click actions move a page to a nested block and rename it',
+    (tester) async {
+      final now = DateTime.utc(2026);
+      repository.createPage(id: 'projects', title: 'Projects', now: now);
+      repository.createPage(id: 'journal', title: 'Journal', now: now);
+      repository.createPage(
+        id: 'section',
+        title: 'Section',
+        now: now,
+        parentId: 'journal',
+      );
+      repository.createPage(
+        id: 'plans',
+        title: 'Existing plans',
+        now: now,
+        parentId: 'projects',
+      );
+      for (final (id, text) in [
+        ('projects', 'Keep this text'),
+        ('journal', 'Journal entry'),
+      ]) {
+        repository.replaceBlocks(id, [
+          NoteBlock(
+            id: '$id-note',
+            pageId: id,
+            position: 0,
+            type: BlockType.paragraph,
+            runs: [InlineRun(text: text)],
+          ),
+        ], now: now);
+      }
+      await tester.pumpWidget(SkiaNotesApp(repository: repository));
+      await tester.tap(find.widgetWithText(ListTile, 'Projects'));
+      await tester.pumpAndSettle();
+      final journal = find.widgetWithText(ListTile, 'Journal');
+      final point = tester.getCenter(journal);
+      await tester.tapAt(
+        point,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final move = find.widgetWithText(MenuItemButton, 'Move to page');
+      expect(move, findsOneWidget);
+      await tester.tapAt(Offset(point.dx, 500));
+      await tester.pumpAndSettle();
+      expect(move, findsNothing);
+      await tester.tapAt(
+        point,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final firstMenu = find
+          .ancestor(of: move, matching: find.byType(Material))
+          .first;
+      expect(tester.getTopLeft(firstMenu), point);
+      await tester.tap(move);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsNothing);
+      expect(
+        find.ancestor(
+          of: find.textContaining('Section'),
+          matching: find.byType(MenuItemButton),
+        ),
+        findsNothing,
+      );
+      final destination = find.widgetWithText(MenuItemButton, 'Projects');
+      final secondMenu = find
+          .ancestor(of: destination, matching: find.byType(Material))
+          .first;
+      expect(tester.getTopLeft(secondMenu), point);
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+
+      final child = find.byTooltip('Open page: Journal');
+      final existingChild = find.byTooltip('Open page: Existing plans');
+      expect(
+        tester.getTopLeft(existingChild).dy,
+        greaterThan(tester.getBottomLeft(fieldWithLabel('Paragraph')).dy),
+      );
+      expect(
+        tester.getTopLeft(child).dy,
+        greaterThan(tester.getTopLeft(existingChild).dy),
+      );
+      expect(find.text('Keep this text'), findsOneWidget);
+      expect(find.text('Journal entry'), findsNothing);
+      await tester.tap(child);
+      await tester.pumpAndSettle();
+      expect(find.text('Journal entry'), findsOneWidget);
+      expect(find.byTooltip('Open page: Section'), findsOneWidget);
+
+      await tester.tapAt(
+        tester.getCenter(journal),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename'));
+      await tester.pumpAndSettle();
+      await tester.enterText(fieldWithLabel('Page title'), 'Field Journal');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(pageHeading('Field Journal'), findsOneWidget);
+    },
+  );
+
+  testWidgets('sidebar Delete page moves a page and its children to Trash', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026);
+    repository.createPage(id: 'journal', title: 'Journal', now: now);
+    repository.createPage(
+      id: 'section',
+      title: 'Section',
+      now: now,
+      parentId: 'journal',
+    );
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    final journal = find.widgetWithText(ListTile, 'Journal');
+    await tester.tap(journal);
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithLabel('Paragraph'), 'Keep this entry');
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(journal));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Actions for Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete page'));
+    await tester.pumpAndSettle();
+    expect(journal, findsNothing);
+    expect(pageHeading('Journal'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    repository.close();
+    repository = SqliteNotesRepository.open(databasePath);
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.pumpAndSettle();
+    expect(journal, findsNothing);
+    await tester.tap(find.byTooltip('Trash'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(journal);
+    await tester.pumpAndSettle();
+    expect(find.text('Keep this entry'), findsOneWidget);
+    expect(find.byTooltip('Open page: Section'), findsOneWidget);
   });
 
   testWidgets('a narrow window can select a page at 200% text scale', (
@@ -1485,6 +1750,44 @@ void main() {
     await mouse.removePointer();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Block actions'), findsNothing);
+  });
+
+  testWidgets('block actions open beside the block with the library hidden', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    repository.createPage(
+      id: 'journal',
+      title: 'Journal',
+      now: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(SkiaNotesApp(repository: repository));
+    await tester.tap(find.widgetWithText(ListTile, 'Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(
+      location: tester.getCenter(fieldWithLabel('Paragraph')),
+    );
+    await tester.pumpAndSettle();
+    final handle = find.byTooltip('Block actions').hitTestable();
+    final anchor = tester.getTopLeft(handle);
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+
+    final menu = find.ancestor(
+      of: find.text('Copy link to block'),
+      matching: find.byType(MenuItemButton),
+    );
+    expect(tester.getTopLeft(menu).dx, lessThan(anchor.dx));
+    expect(
+      tester.getTopLeft(find.text('Paragraph').first).dy,
+      lessThan(anchor.dy + 24),
+    );
   });
 
   testWidgets(

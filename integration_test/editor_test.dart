@@ -26,7 +26,7 @@ void main() {
       await tester.pumpAndSettle();
       final title = find.byWidgetPredicate(
         (widget) =>
-            widget is TextField && widget.decoration?.hintText == 'Page title',
+            widget is TextField && widget.decoration?.hintText == 'New page',
       );
       await tester.enterText(title, 'Field journal');
       await tester.testTextInput.receiveAction(TextInputAction.done);

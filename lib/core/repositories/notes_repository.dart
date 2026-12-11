@@ -21,6 +21,14 @@ abstract interface class NotesRepository {
 
   void setPageAppearance(String id, PageAppearance appearance);
 
+  void setPageFavourite(String id, bool favourite);
+
+  void trashPage(String id, {required DateTime now});
+
+  List<NotePage> listTrashedPages();
+
+  void restorePage(String id);
+
   void movePage(
     String id, {
     required String? parentId,

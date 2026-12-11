@@ -50,11 +50,7 @@ class BlockHandle extends StatelessWidget {
     final left =
         box.localToGlobal(Offset.zero).dx - MediaQuery.paddingOf(context).left;
     const gap = 6.0;
-    menu.open(
-      position: left >= _menuWidth + gap
-          ? const Offset(-_menuWidth - gap, 0)
-          : Offset(0, box.size.height + gap),
-    );
+    menu.open(position: Offset(-left.clamp(0.0, _menuWidth + gap), 0));
   }
 
   @override

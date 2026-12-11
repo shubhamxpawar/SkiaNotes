@@ -33,12 +33,16 @@ class Workspace extends StatefulWidget {
 }
 
 class _WorkspaceState extends State<Workspace> {
+  static const _defaultPageTitle = 'New page';
+
   Map<String, NotePage> _pages = {};
   String? _selectedId;
   bool _libraryOpen = true;
+  bool _favouritesExpanded = true;
   bool _readFailed = false;
   bool _editorDirty = false;
   bool _controlsVisible = true;
+  bool _hoveringTitle = false;
   Timer? _controlsIdle;
   late final AppLifecycleListener _lifecycle;
   final _expandedIds = <String>{};
@@ -127,7 +131,7 @@ class _WorkspaceState extends State<Workspace> {
     try {
       widget.repository.createPage(
         id: id,
-        title: 'Untitled',
+        title: _defaultPageTitle,
         now: DateTime.now(),
         parentId: parentId,
       );
@@ -142,17 +146,18 @@ class _WorkspaceState extends State<Workspace> {
       _loadPages();
     });
     if (_selectPage(id)) {
-      if (_pages[id] case final page?) _startNaming(page);
+      if (_pages[id] case final page?) _startNaming(page, newPage: true);
       if (_scaffold.currentState?.isDrawerOpen == true) {
         _scaffold.currentState?.closeDrawer();
       }
     }
   }
 
-  void _startNaming(NotePage page) {
+  void _startNaming(NotePage page, {bool newPage = false}) {
+    final title = newPage ? '' : page.title;
     _newTitle.value = TextEditingValue(
-      text: page.title,
-      selection: TextSelection(baseOffset: 0, extentOffset: page.title.length),
+      text: title,
+      selection: TextSelection(baseOffset: 0, extentOffset: title.length),
     );
     setState(() => _titlePromptId = page.id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -176,7 +181,7 @@ class _WorkspaceState extends State<Workspace> {
     if (id == null) return true;
     if (_hasTitleComposition) return false;
     final draft = _newTitle.text.trim();
-    final title = draft.isEmpty ? 'Untitled' : draft;
+    final title = draft.isEmpty ? _defaultPageTitle : draft;
     if (_pages[id]?.title == title) return true;
     try {
       widget.repository.renamePage(id, title, now: DateTime.now());
@@ -216,7 +221,10 @@ class _WorkspaceState extends State<Workspace> {
       widget.repository.selectPage(id);
       if (id != _selectedId) _pageIconMenu.close();
       setState(() {
-        if (id != _selectedId) _editor = GlobalKey<PageEditorState>();
+        if (id != _selectedId) {
+          _editor = GlobalKey<PageEditorState>();
+          _hoveringTitle = false;
+        }
         _selectedId = id;
       });
       _showControls();
@@ -241,6 +249,82 @@ class _WorkspaceState extends State<Workspace> {
     } catch (_) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not change the page appearance.')),
+      );
+    }
+  }
+
+  void _toggleFavourite(NotePage page) {
+    try {
+      widget.repository.setPageFavourite(page.id, !page.favourite);
+      setState(_loadPages);
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not change favourites.')),
+      );
+    }
+  }
+
+  void _renameFromLibrary(NotePage page) {
+    if (!_selectPage(page.id)) return;
+    _scaffold.currentState?.closeDrawer();
+    if (_titlePromptId != page.id) {
+      _startNaming(_pages[page.id] ?? page);
+    } else {
+      _titleFocus.requestFocus();
+    }
+  }
+
+  void _deletePage(NotePage page) {
+    if (!_canLeaveEditor()) return;
+    try {
+      widget.repository.trashPage(page.id, now: DateTime.now());
+      setState(() {
+        _loadPages();
+        if (_selectedId != null && !_pages.containsKey(_selectedId)) {
+          _pageIconMenu.close();
+          _selectedId = null;
+          _editor = GlobalKey<PageEditorState>();
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Moved “${page.title}” to Trash.')),
+      );
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not delete the page. Try again.')),
+      );
+    }
+  }
+
+  Future<void> _openTrash() async {
+    try {
+      final pages = widget.repository.listTrashedPages();
+      final id = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Trash'),
+          children: [
+            for (final page in pages)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(context).pop(page.id),
+                child: Text('Restore ${page.title}'),
+              ),
+            if (pages.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+                child: Text('Trash is empty.'),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || id == null) return;
+      widget.repository.restorePage(id);
+      setState(() => _loadPages(restoreSelection: _selectedId == null));
+      _showControls();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open or restore from Trash.')),
       );
     }
   }
@@ -274,11 +358,13 @@ class _WorkspaceState extends State<Workspace> {
         tooltip: 'Change page icon',
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
-        icon: PageIconMark(
-          value: page.icon,
-          fallback: Icons.emoji_emotions_outlined,
-          size: 23,
-        ),
+        icon: page.icon == null && !_hoveringTitle
+            ? const SizedBox.square(dimension: 23)
+            : PageIconMark(
+                value: page.icon,
+                fallback: Icons.emoji_emotions_outlined,
+                size: 23,
+              ),
       ),
     );
   }
@@ -323,9 +409,9 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  Future<void> _chooseParent(NotePage page) async {
+  Iterable<(NotePage, String)> _moveTargets(NotePage page) {
     final children = _groupPages();
-    final excluded = {page.id, page.parentId};
+    final excluded = {page.id};
     final pending = [page.id];
     while (pending.isNotEmpty) {
       for (final child
@@ -333,9 +419,22 @@ class _WorkspaceState extends State<Workspace> {
         if (excluded.add(child.id)) pending.add(child.id);
       }
     }
-    final targets = _pages.values.where(
-      (candidate) => !excluded.contains(candidate.id),
-    );
+    return _pages.values
+        .where((candidate) => !excluded.contains(candidate.id))
+        .map(
+          (candidate) => (
+            candidate,
+            [
+              ..._ancestors(candidate).map((ancestor) => ancestor.title),
+              candidate.title,
+            ].join('  ›  '),
+          ),
+        );
+  }
+
+  Future<void> _chooseParent(NotePage page) async {
+    final targets = _moveTargets(page)
+        .where((target) => target.$1.id != page.parentId);
     final parent = await showDialog<({String? id})>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -346,15 +445,10 @@ class _WorkspaceState extends State<Workspace> {
               onPressed: () => Navigator.of(context).pop((id: null)),
               child: const Text('Top level'),
             ),
-          for (final target in targets)
+          for (final (target, path) in targets)
             SimpleDialogOption(
               onPressed: () => Navigator.of(context).pop((id: target.id)),
-              child: Text(
-                [
-                  ..._ancestors(target).map((ancestor) => ancestor.title),
-                  target.title,
-                ].join('  ›  '),
-              ),
+              child: Text(path),
             ),
           if (page.parentId == null && targets.isEmpty)
             const Padding(
@@ -403,9 +497,18 @@ class _WorkspaceState extends State<Workspace> {
         final narrow = constraints.maxWidth < 800;
         final library = PageLibrary(
           header: _libraryHeader(showCreate: !narrow),
+          pages: _pages,
           childrenByParent: _groupPages(),
           expandedIds: _expandedIds,
+          favouritesExpanded: _favouritesExpanded,
           selectedId: _selectedId,
+          onToggleFavourites: () =>
+              setState(() => _favouritesExpanded = !_favouritesExpanded),
+          onFavourite: _toggleFavourite,
+          onRename: _renameFromLibrary,
+          onDelete: _deletePage,
+          moveTargets: _moveTargets,
+          onMove: (page, parent) => _movePage(page, parentId: parent.id),
           onToggle: (id) => setState(() {
             if (!_expandedIds.add(id)) _expandedIds.remove(id);
           }),
@@ -516,6 +619,11 @@ class _WorkspaceState extends State<Workspace> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Trash',
+                icon: const Icon(Icons.delete_outline, size: 18),
+                onPressed: _readFailed ? null : _openTrash,
               ),
             ],
           ),
@@ -636,16 +744,31 @@ class _WorkspaceState extends State<Workspace> {
                       : 'Choose a page.',
                 )
               else if (page != null) ...[
-                Row(
-                  children: [
-                    SizedBox(width: 40, child: _pageIconButton(page)),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: _pageTitle(page, pageText.headlineLarge),
-                      ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: MouseRegion(
+                    onEnter: (_) => setState(() => _hoveringTitle = true),
+                    onExit: (_) => setState(() => _hoveringTitle = false),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(width: 40, child: _pageIconButton(page)),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Semantics(
+                            label: 'Page title',
+                            header: true,
+                            child: _pageTitle(
+                              page,
+                              pageText.headlineMedium?.apply(
+                                fontSizeFactor: 1.18,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 PageEditor(
@@ -657,6 +780,27 @@ class _WorkspaceState extends State<Workspace> {
                   controlsVisible: _controlsVisible,
                   onTyping: _hideControls,
                 ),
+                for (final child in _pages.values.where(
+                  (candidate) => candidate.parentId == page.id,
+                ))
+                  Padding(
+                    padding: const EdgeInsets.only(left: 32),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Tooltip(
+                        message: 'Open page: ${child.title}',
+                        child: TextButton.icon(
+                          onPressed: () => _selectPage(child.id),
+                          icon: PageIconMark(value: child.icon, size: 16),
+                          label: Text(
+                            child.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ],
           ),
@@ -671,14 +815,11 @@ class _WorkspaceState extends State<Workspace> {
       letterSpacing: -1,
     );
     if (_titlePromptId != page.id) {
-      return Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Tooltip(
-          message: 'Rename page',
-          child: InkWell(
-            onTap: () => _startNaming(page),
-            child: Text(page.title, style: style),
-          ),
+      return Tooltip(
+        message: 'Rename page',
+        child: InkWell(
+          onTap: () => _startNaming(page),
+          child: Text(page.title, style: style),
         ),
       );
     }
@@ -688,7 +829,7 @@ class _WorkspaceState extends State<Workspace> {
       textInputAction: TextInputAction.done,
       style: style,
       decoration: const InputDecoration(
-        hintText: 'Page title',
+        hintText: _defaultPageTitle,
         border: InputBorder.none,
         isCollapsed: true,
       ),

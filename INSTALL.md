@@ -51,7 +51,7 @@ Download `SHA256SUMS.txt` from the same GitHub release. Run the command for your
 
 ## Write your first note
 
-1. Click **New page** in the library. Type a title over **Untitled** and press **Enter** to move into the editor.
+1. Click **New page** in the library. Type a title and press **Enter** to move into the editor.
 2. Type your note. Press **Enter** for a new block, or type `/` at the start of an empty block to choose a heading, list, to-do, quote, divider, or table.
 3. Pause briefly to let the app autosave. If saving fails, use the recovery options shown before closing the app.
 4. Open **Page actions → Copy as Markdown** to copy the current page, or **Paste Markdown** to import text from your clipboard. See the [README shortcuts](README.md#usage) for more.
